@@ -411,6 +411,16 @@ describe("ToggleTerm tests:", function()
       assert.equal(editor, api.nvim_get_current_win())
     end)
 
+    it("can close a hidden tab terminal again with other tabs open", function()
+      vim.cmd("tabnew")
+      local term = Terminal:new({ direction = "tab" }):toggle()
+      term:close()
+      local windows = api.nvim_list_wins()
+      term:close()
+      assert.same(windows, api.nvim_list_wins())
+      vim.cmd("tabclose")
+    end)
+
     it("should not change numbers when resolving size", function()
       local term = Terminal:new()
       local size = 20

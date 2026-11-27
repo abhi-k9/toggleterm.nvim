@@ -390,6 +390,27 @@ describe("ToggleTerm tests:", function()
       assert.equal("popup", fn.win_gettype(fn.win_id2win(wins[1].window)))
     end)
 
+    it("opens and reopens a split from a focused popup", function()
+      local editor = api.nvim_get_current_win()
+      local popup = api.nvim_open_win(api.nvim_create_buf(false, true), true, {
+        relative = "editor", row = 1, col = 1, width = 10, height = 3,
+      })
+      local term = Terminal:new({ direction = "horizontal" })
+      term:toggle(nil, "horizontal")
+      assert.is_true(term:is_open())
+      assert.equal(term.window, api.nvim_get_current_win())
+      local job = term.job_id
+      term:close()
+      assert.equal(popup, api.nvim_get_current_win())
+
+      term:toggle(nil, "horizontal")
+      assert.equal(job, term.job_id)
+      assert.equal(term.window, api.nvim_get_current_win())
+      api.nvim_win_close(popup, true)
+      term:close()
+      assert.equal(editor, api.nvim_get_current_win())
+    end)
+
     it("should not change numbers when resolving size", function()
       local term = Terminal:new()
       local size = 20

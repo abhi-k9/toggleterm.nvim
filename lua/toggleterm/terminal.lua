@@ -237,7 +237,7 @@ function Terminal:is_float() return self.direction == "float" and ui.is_float(se
 
 function Terminal:is_split()
   return (self.direction == "vertical" or self.direction == "horizontal")
-    and not ui.is_float(self.window)
+    and not (self.window and ui.is_float(self.window))
 end
 
 function Terminal:is_tab() return self.direction == "tab" and not ui.is_float(self.window) end

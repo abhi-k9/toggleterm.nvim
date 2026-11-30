@@ -11,7 +11,6 @@ local utils = lazy.require("toggleterm.utils")
 local constants = lazy.require("toggleterm.constants")
 
 local api = vim.api
-local fmt = string.format
 local fn = vim.fn
 
 local mode = {
@@ -63,7 +62,7 @@ local terminals = {}
 --- @field count number? the count that triggers that specific terminal
 --- @field display_name string?
 --- @field hidden boolean? whether or not to include this terminal in the terminals list
---- @field close_on_exit boolean? whether or not to close the terminal window when the process exits
+--- @field close_on_exit boolean|"on_success"|nil whether or not to close the terminal window when the process exits
 --- @field auto_scroll boolean? whether or not to scroll down on terminal output
 --- @field float_opts table<string, any>?
 --- @field on_stdout fun(t: Terminal, job: number, data: string[]?, name: string?)?
@@ -78,15 +77,17 @@ local terminals = {}
 --- @field cmd string
 --- @field direction string the layout style for the terminal
 --- @field id number
+--- @field tabpage number owning tabpage handle
 --- @field bufnr number
 --- @field window number
+--- @field exit_code integer? exit status once the job finishes
 --- @field job_id number
 --- @field highlights table<string, table<string, string>>
 --- @field dir string the directory for the terminal
 --- @field name string the name of the terminal
 --- @field count number the count that triggers that specific terminal
 --- @field hidden boolean whether or not to include this terminal in the terminals list
---- @field close_on_exit boolean? whether or not to close the terminal window when the process exits
+--- @field close_on_exit boolean|"on_success"|nil whether or not to close the terminal window when the process exits
 --- @field auto_scroll boolean? whether or not to scroll down on terminal output
 --- @field float_opts table<string, any>?
 --- @field display_name string?
@@ -107,11 +108,11 @@ local Terminal = {}
 --- be 3 then 4 then 7
 ---@return integer
 function M.next_id()
-  local all = M.get_all(true)
-  for index, term in pairs(all) do
-    if index ~= term.id then return index end
+  local id = 1
+  while terminals[id] do
+    id = id + 1
   end
-  return #all + 1
+  return id
 end
 
 ---Get an opened (valid) toggle terminal by id, defaults to the first opened
@@ -119,7 +120,7 @@ end
 ---@return number?
 function M.get_toggled_id(position)
   position = position or 1
-  local t = M.get_all()
+  local t = M.get_all(false, ui.scope_tabpage())
   return t[position] and t[position].id or nil
 end
 
@@ -133,8 +134,9 @@ function M.get_focused_id()
 end
 
 function M.get_last_focused()
-  local last_focus = ui.get_terminal_view().focus_term_id
-  return M.get(last_focus, true)
+  local term = M.get(ui.get_last_focus(), true)
+  local tab = ui.scope_tabpage()
+  if term and (not tab or term.tabpage == tab) then return term end
 end
 
 --- @param bufnr number
@@ -154,8 +156,8 @@ end
 
 --- Remove the in memory reference to the no longer open terminal
 --- @param num number
-local function delete(num)
-  if terminals[num] then terminals[num] = nil end
+local function delete(term)
+  if terminals[term.id] == term then terminals[term.id] = nil end
 end
 
 ---Terminal buffer autocommands
@@ -164,9 +166,16 @@ local function setup_buffer_autocommands(term)
   api.nvim_create_autocmd("TermClose", {
     buffer = term.bufnr,
     group = AUGROUP,
-    callback = function() delete(term.id) end,
+    callback = function()
+      if term.close_on_exit ~= "on_success" or vim.v.event.status == 0 then delete(term) end
+    end,
   })
-  if term:is_float() then
+  api.nvim_create_autocmd("BufWipeout", {
+    buffer = term.bufnr,
+    group = AUGROUP,
+    callback = function() delete(term) end,
+  })
+  if term.direction == "float" then
     api.nvim_create_autocmd("VimResized", {
       buffer = term.bufnr,
       group = AUGROUP,
@@ -188,7 +197,7 @@ local function _get_dir(dir)
   if dir then
     return fn.expand(dir)
   else
-    return vim.loop.cwd()
+    return fn.getcwd()
   end
 end
 
@@ -246,13 +255,7 @@ function Terminal:resize(size)
   if self:is_split() then ui.resize_split(self, size) end
 end
 
-function Terminal:is_open()
-  if not self.window then return false end
-  local win_type = fn.win_gettype(self.window)
-  -- empty string window type corresponds to a normal window
-  local win_open = win_type == "" or win_type == "popup"
-  return win_open and api.nvim_win_get_buf(self.window) == self.bufnr
-end
+function Terminal:is_open() return ui.term_has_open_win(self) end
 
 ---@package
 function Terminal:__restore_mode() self:set_mode(self.__state.mode) end
@@ -260,12 +263,16 @@ function Terminal:__restore_mode() self:set_mode(self.__state.mode) end
 --- Set the terminal's mode
 ---@param m Mode
 function Terminal:set_mode(m)
-  if m == mode.INSERT then
-    vim.schedule(function() vim.cmd("startinsert") end)
-  elseif m == mode.NORMAL then
-    vim.schedule(function() vim.cmd("stopinsert") end)
-  elseif m == mode.UNSUPPORTED and config.get("start_in_insert") then
-    vim.schedule(function() vim.cmd("startinsert") end)
+  local command
+  if m == mode.NORMAL then
+    command = "stopinsert"
+  elseif m == mode.INSERT or (m == mode.UNSUPPORTED and config.start_in_insert) then
+    command = "startinsert"
+  end
+  if command then
+    vim.schedule(function()
+      if self:is_focused() then vim.cmd(command) end
+    end)
   end
 end
 
@@ -284,16 +291,21 @@ end
 function Terminal:_display_name() return self.display_name or vim.split(self.name, ";")[1] end
 
 function Terminal:close()
+  if not self:is_open() then return end
+  local focused = self:is_focused()
   if self.on_close then self:on_close() end
+  if not self:is_open() then return end
   ui.close(self)
-  ui.stopinsert()
-  ui.update_origin_window(self.window)
+  if focused then
+    ui.stopinsert()
+    ui.update_origin_window(self.window)
+  end
 end
 
 function Terminal:shutdown()
   if self:is_open() then self:close() end
   ui.delete_buf(self)
-  delete(self.id)
+  delete(self)
 end
 
 ---Combine arguments into strings separated by new lines
@@ -309,24 +321,29 @@ local function with_cr(newline_chr, ...)
 end
 
 function Terminal:scroll_bottom()
-  if not api.nvim_buf_is_loaded(self.bufnr) or not api.nvim_buf_is_valid(self.bufnr) then return end
-  if ui.term_has_open_win(self) then api.nvim_buf_call(self.bufnr, ui.scroll_to_bottom) end
+  if self:is_open() then api.nvim_win_call(self.window, ui.scroll_to_bottom) end
 end
 
-function Terminal:is_focused() return self.window == api.nvim_get_current_win() end
+function Terminal:is_focused() return self.window == api.nvim_get_current_win() and self:is_open() end
 
 function Terminal:focus()
   if ui.term_has_open_win(self) then api.nvim_set_current_win(self.window) end
+end
+
+---Write to the job without changing window focus.
+---@param cmd string|string[]
+function Terminal:write(cmd)
+  cmd = type(cmd) == "table" and with_cr(self.newline_chr, unpack(cmd))
+    or with_cr(self.newline_chr, cmd)
+  fn.chansend(self.job_id, cmd)
+  self:scroll_bottom()
 end
 
 ---Send a command to a running terminal
 ---@param cmd string|string[]
 ---@param go_back boolean? whether or not to return to original window
 function Terminal:send(cmd, go_back)
-  cmd = type(cmd) == "table" and with_cr(self.newline_chr, unpack(cmd))
-    or with_cr(self.newline_chr, cmd --[[@as string]])
-  fn.chansend(self.job_id, cmd)
-  self:scroll_bottom()
+  self:write(cmd)
   if go_back and self:is_focused() then
     ui.goto_previous()
     ui.stopinsert()
@@ -346,7 +363,15 @@ end
 function Terminal:change_dir(dir, go_back)
   dir = _get_dir(dir)
   if self.dir == dir then return end
-  self:send({ fmt("cd %s", dir), self:clear() }, go_back)
+  local shell = config.get("shell")
+  if type(shell) == "function" then shell = shell() end
+  local command = "cd " .. fn.shellescape(dir)
+  if is_pwsh(shell) then
+    command = "Set-Location -LiteralPath '" .. dir:gsub("'", "''") .. "'"
+  elseif is_windows and is_cmd(shell) then
+    command = 'cd /d "' .. dir .. '"'
+  end
+  self:send({ command, is_windows and "cls" or "clear" }, go_back)
   self.dir = dir
 end
 
@@ -360,9 +385,12 @@ end
 --- Handle when a terminal process exits
 ---@param term Terminal
 local function __handle_exit(term)
-  return function(...)
-    if term.on_exit then term:on_exit(...) end
-    if term.close_on_exit then
+  local bufnr = term.bufnr
+  return function(job, code, event)
+    term.exit_code = code
+    if term.on_exit then term:on_exit(job, code, event) end
+    if term.bufnr ~= bufnr or term.job_id ~= job then return end
+    if term.close_on_exit == true or (term.close_on_exit == "on_success" and code == 0) then
       term:close()
       if api.nvim_buf_is_loaded(term.bufnr) then
         api.nvim_buf_delete(term.bufnr, { force = true })
@@ -469,13 +497,18 @@ end
 
 ---Spawn terminal background job in a buffer without a window
 function Terminal:spawn()
+  self.dir = _get_dir(self.dir)
+  self.exit_code = nil
   if not self.bufnr or not api.nvim_buf_is_valid(self.bufnr) then self.bufnr = ui.create_buf() end
+  self.tabpage = self.tabpage or ui.scope_tabpage() or api.nvim_get_current_tabpage()
   self:__add()
   if api.nvim_get_current_buf() ~= self.bufnr then
     api.nvim_buf_call(self.bufnr, function() self:__spawn() end)
   else
     self:__spawn()
   end
+  self:__set_ft_options()
+  vim.b[self.bufnr].toggle_number = self.id
   setup_buffer_autocommands(self)
   setup_buffer_mappings(self.bufnr)
   if self.on_create then self:on_create() end
@@ -486,10 +519,11 @@ end
 ---@param direction string?
 function Terminal:open(size, direction)
   local cwd = fn.getcwd()
-  self.dir = _get_dir(config.autochdir and cwd or self.dir)
+  self.tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage()
   ui.set_origin_window()
   if direction then self:change_direction(direction) end
   if not self.bufnr or not api.nvim_buf_is_valid(self.bufnr) then
+    self.dir = _get_dir(config.autochdir and cwd or self.dir)
     local ok, err = pcall(opener, size, self)
     if not ok and err then return utils.notify(err, "error") end
     self:spawn()
@@ -497,10 +531,11 @@ function Terminal:open(size, direction)
     local ok, err = pcall(opener, size, self)
     if not ok and err then return utils.notify(err, "error") end
     ui.switch_buf(self.bufnr)
-    if config.autochdir and self.dir ~= cwd then self:change_dir(cwd) end
+    if config.autochdir and self.dir ~= cwd and self.exit_code == nil then self:change_dir(cwd) end
   end
   ui.hl_term(self)
   -- NOTE: it is important that this function is called at this point. i.e. the buffer has been correctly assigned
+  if not self.hidden then ui.set_last_focus(self.id) end
   if self.on_open then self:on_open() end
 end
 
@@ -540,7 +575,10 @@ end
 function M.get_or_create_term(num, dir, direction, name)
   local term = M.get(num)
   if term then return term, false end
-  if dir and fn.isdirectory(fn.expand(dir)) == 0 then dir = nil end
+  if dir then
+    dir = _get_dir(dir)
+    if fn.isdirectory(dir) == 0 then dir = nil end
+  end
   return Terminal:new({ id = num, dir = dir, direction = direction, display_name = name }), true
 end
 
@@ -570,10 +608,12 @@ end
 ---Return the potentially non contiguous map of terminals as a sorted array
 ---@param include_hidden boolean? whether or nor to filter out hidden
 ---@return Terminal[]
-function M.get_all(include_hidden)
+function M.get_all(include_hidden, tabpage)
   local result = {}
   for _, v in pairs(terminals) do
-    if include_hidden or (not include_hidden and not v.hidden) then table.insert(result, v) end
+    if (include_hidden or not v.hidden) and (not tabpage or v.tabpage == tabpage) then
+      table.insert(result, v)
+    end
   end
   table.sort(result, function(a, b) return a.id < b.id end)
   return result

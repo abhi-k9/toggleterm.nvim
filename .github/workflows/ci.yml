@@ -8,25 +8,20 @@ jobs:
   tests:
     strategy:
       matrix:
-        os: [ ubuntu-latest ]
-    runs-on: ${{ matrix.os }}
+        neovim: [v0.7.0, stable]
+    runs-on: ubuntu-latest
     permissions:
-      # Give the default GITHUB_TOKEN write permission to commit and push the
-      # added or changed files to the repository.
-      contents: write
-
+      contents: read
     steps:
-      - uses: actions/checkout@v3
-      - name: Install Neovim
-        shell: bash
-        run: |
-          mkdir -p /tmp/nvim
-          wget -q https://github.com/neovim/neovim/releases/download/nightly/nvim.appimage -O /tmp/nvim/nvim.appimage
-          cd /tmp/nvim
-          chmod a+x ./nvim.appimage
-          ./nvim.appimage --appimage-extract
-          echo "/tmp/nvim/squashfs-root/usr/bin/" >> $GITHUB_PATH
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          version: ${{ matrix.neovim }}
+          neovim: true
+      - name: Open and reopen a terminal
+        run: nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
       - name: Run Tests
+        if: matrix.neovim == 'stable'
         run: |
           nvim --version
           [ ! -d tests ] && exit 0
@@ -34,26 +29,15 @@ jobs:
 
   stylua:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - uses: JohnnyMorganz/stylua-action@v4
         with:
-          token: ${{ secrets.WORKFLOW_ACCESS_TOKEN }}
-      - uses: JohnnyMorganz/stylua-action@v2
-        with:
-          version: latest
-          token: ${{ secrets.WORKFLOW_ACCESS_TOKEN }}
-          args: --config-path=stylua.toml lua/
-
-      - uses: stefanzweifel/git-auto-commit-action@v4
-        with:
-          commit_message: "style(format): run stylua"
-          branch: ${{ github.head_ref }}
-
-      - name: Push changes
-        uses: ad-m/github-push-action@master
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          branch: ${{ github.ref }}
+          version: v2.3.1
+          token: ${{ github.token }}
+          args: --check --config-path=stylua.toml lua/
 
   docs:
     runs-on: ubuntu-latest
@@ -64,7 +48,7 @@ jobs:
         uses: kdheepak/panvimdoc@main
         with:
           vimdoc: toggleterm
-          version: "Neovim >= 0.8.0"
+          version: "Neovim >= 0.7.0"
           demojify: true
           treesitter: true
       - name: Push changes

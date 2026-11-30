@@ -1,7 +1,6 @@
 local M = {}
 
 local fn, api, opt = vim.fn, vim.api, vim.opt
-local fmt = string.format
 local levels = vim.log.levels
 
 function M.is_nightly()
@@ -14,8 +13,7 @@ end
 ---@param msg string
 ---@param level error_types
 function M.notify(msg, level)
-  local err = level:upper()
-  level = level and levels[err] or levels.INFO
+  level = levels[(level or "info"):upper()]
   vim.schedule(function() vim.notify(msg, level, { title = "Toggleterm" }) end)
 end
 
@@ -23,10 +21,10 @@ end
 ---Helper function to derive the current git directory path
 ---@return string|nil
 function M.git_dir()
-  local gitdir = fn.system(fmt("git -C %s rev-parse --show-toplevel", fn.expand("%:p:h")))
-  local isgitdir = fn.matchstr(gitdir, "^fatal:.*") == ""
-  if not isgitdir then return end
-  return vim.trim(gitdir)
+  if fn.executable("git") ~= 1 then return end
+  local path = vim.bo.buftype == "" and fn.expand("%:p:h") or fn.getcwd()
+  local output = fn.systemlist({ "git", "-C", path, "rev-parse", "--show-toplevel" })
+  if vim.v.shell_error == 0 then return output[1] end
 end
 
 ---@param str string|nil
@@ -129,7 +127,11 @@ end
 ---@param option string
 ---@param value any
 function M.wo_setlocal(win, option, value)
-  api.nvim_set_option_value(option, value, { scope = "local", win = win })
+  if fn.has("nvim-0.8") == 1 then
+    api.nvim_set_option_value(option, value, { scope = "local", win = win })
+  else
+    api.nvim_win_set_option(win, option, value)
+  end
 end
 
 return M

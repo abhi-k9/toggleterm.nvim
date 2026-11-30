@@ -16,20 +16,26 @@ local fn = vim.fn
 local fmt = string.format
 local api = vim.api
 
-local origin_window
 local persistent = {}
+local global_state = {}
 
----@alias TerminalView {terminals: number[], focus_term_id: number}
+---A terminal opened with direction=tab shares its launching tab's scope.
+function M.scope_tabpage()
+  if config.scope ~= "tab" then return nil end
+  local owner = vim.t.toggleterm_owner
+  if owner and api.nvim_tabpage_is_valid(owner) then return owner end
+  return api.nvim_get_current_tabpage()
+end
 
----@type TerminalView
-local terminal_view = {
-  ---@type number[]
-  -- A list of terminal IDs that are saved from the view on smart toggle.
-  terminals = {},
-  ---@type number
-  ---Last focused terminal ID in the view.
-  focus_term_id = nil,
-}
+-- Neovim releases tab variables when the tab closes.
+local function state()
+  local tab = M.scope_tabpage()
+  return tab and vim.t[tab] or global_state
+end
+
+function M.set_last_focus(id) state().toggleterm_last_focus = id end
+
+function M.get_last_focus() return state().toggleterm_last_focus end
 
 --- @class TerminalWindow
 --- @field term_id number ID for the terminal in the window
@@ -78,7 +84,7 @@ local hl_end = "%*"
 ---@param id number
 ---@return string
 function M.winbar(id)
-  local terms = require("toggleterm.terminal").get_all()
+  local terms = require("toggleterm.terminal").get_all(false, M.scope_tabpage())
   local str = " "
   for _, t in pairs(terms) do
     local h = id == t.id and "WinBarActive" or "WinBarInactive"
@@ -147,8 +153,7 @@ end
 ---then set it to current window
 ---@param term Terminal
 local function create_term_buf_if_needed(term)
-  local valid_win = term.window and api.nvim_win_is_valid(term.window)
-  local window = valid_win and term.window or api.nvim_get_current_win()
+  local window = api.nvim_get_current_win()
   -- If the buffer doesn't exist create a new one
   local valid_buf = term.bufnr and api.nvim_buf_is_valid(term.bufnr)
   local bufnr = valid_buf and term.bufnr or api.nvim_create_buf(false, false)
@@ -167,13 +172,13 @@ function M.delete_buf(term)
   end
 end
 
-function M.set_origin_window() origin_window = api.nvim_get_current_win() end
+function M.set_origin_window() state().toggleterm_origin = api.nvim_get_current_win() end
 
-function M.get_origin_window() return origin_window end
+function M.get_origin_window() return state().toggleterm_origin end
 
 function M.update_origin_window(term_window)
   local curr_win = api.nvim_get_current_win()
-  if term_window ~= curr_win then origin_window = curr_win end
+  if term_window ~= curr_win then state().toggleterm_origin = curr_win end
 end
 
 function M.scroll_to_bottom()
@@ -201,7 +206,9 @@ end
 function M.find_open_windows(comparator)
   comparator = comparator or default_compare
   local term_wins, is_open = {}, false
-  for _, tab in ipairs(api.nvim_list_tabpages()) do
+  local tabs = config.scope == "tab" and { api.nvim_get_current_tabpage() }
+    or api.nvim_list_tabpages()
+  for _, tab in ipairs(tabs) do
     for _, win in pairs(api.nvim_tabpage_list_wins(tab)) do
       local buf = api.nvim_win_get_buf(win)
       if comparator(buf) then
@@ -335,7 +342,9 @@ end
 --- @param term Terminal
 function M.open_tab(term)
   -- Open the current buffer in a tab (use tabnew due to issue #95)
+  local owner = M.scope_tabpage()
   vim.cmd("tabedit new")
+  if owner then vim.t.toggleterm_owner = owner end
   -- tabnew creates an empty no name buffer so we set it to be wiped once it's replaced
   -- by the terminal buffer
   vim.bo.bufhidden = "wipe"
@@ -355,16 +364,11 @@ end
 ---Close terminal window
 ---@param term Terminal
 local function close_split(term)
-  if term.window and api.nvim_win_is_valid(term.window) then
-    local persist_size = require("toggleterm.config").get("persist_size")
-    if persist_size then M.save_window_size(term.direction, term.window) end
-    api.nvim_win_close(term.window, true)
-  end
-  if origin_window and api.nvim_win_is_valid(origin_window) then
-    api.nvim_set_current_win(origin_window)
-  else
-    origin_window = nil
-  end
+  local focused = term:is_focused()
+  local origin = M.get_origin_window()
+  if config.persist_size then M.save_window_size(term.direction, term.window) end
+  api.nvim_win_close(term.window, true)
+  if focused and origin and api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end
 end
 
 ---Open a floating window
@@ -393,6 +397,7 @@ end
 ---Close given terminal's ui
 ---@param term Terminal
 function M.close(term)
+  if not M.term_has_open_win(term) then return end
   if term:is_split() then
     close_split(term)
   elseif term:is_tab() then
@@ -422,19 +427,16 @@ function M.find_windows_by_bufnr(bufnr) return fn.win_findbuf(bufnr) end
 ---@param term Terminal
 ---@return boolean
 function M.term_has_open_win(term)
-  if not term.window then return false end
-  local wins = {}
-  for _, tab in ipairs(api.nvim_list_tabpages()) do
-    vim.list_extend(wins, api.nvim_tabpage_list_wins(tab))
-  end
-  return vim.tbl_contains(wins, term.window)
+  return term.window ~= nil
+    and api.nvim_win_is_valid(term.window)
+    and api.nvim_win_get_buf(term.window) == term.bufnr
 end
 
 ---Close and save terminals that are currently in view.
 ---@param windows TerminalWindow[]
 function M.close_and_save_terminal_view(windows)
   local terminals = {}
-  local focused_term_id = terms.get_focused_id()
+  local focused_term_id = terms.get_focused_id() or M.get_last_focus()
   -- NOTE: Use windows to close terminals in order they are being shown on
   -- the view.
   for _, window in pairs(windows) do
@@ -451,16 +453,18 @@ end
 ---@return boolean
 function M.open_terminal_view(size, direction)
   local opened = false
+  local tab = M.scope_tabpage()
+  local terminal_view = M.get_terminal_view()
   if not vim.tbl_isempty(terminal_view.terminals) then
     for _, term_id in pairs(terminal_view.terminals) do
       local term = terms.get(term_id)
-      if term then
-        term:open(size, direction)
+      if term and (not tab or term.tabpage == tab) then
+        if not term:is_open() then term:open(size, direction) end
         opened = true
       end
     end
     local focus_term = terms.get(terminal_view.focus_term_id)
-    if focus_term then focus_term:focus() end
+    if focus_term and (not tab or focus_term.tabpage == tab) then focus_term:focus() end
     M.save_terminal_view({}, nil)
   end
   return opened
@@ -471,10 +475,10 @@ end
 ---@param terminals number[]
 ---@param focus_term_id number?
 function M.save_terminal_view(terminals, focus_term_id)
-  terminal_view = { terminals = terminals, focus_term_id = focus_term_id }
+  state().toggleterm_view = { terminals = terminals, focus_term_id = focus_term_id }
 end
 
 ---@return TerminalView
-function M.get_terminal_view() return terminal_view end
+function M.get_terminal_view() return state().toggleterm_view or { terminals = {} } end
 
 return M

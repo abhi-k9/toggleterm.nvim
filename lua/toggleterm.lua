@@ -50,6 +50,14 @@ local function setup_global_mappings()
   end
 end
 
+local function open_or_focus(term, size, direction)
+  if term:is_open() then
+    term:focus()
+  else
+    term:open(size, direction)
+  end
+end
+
 -- Creates a new terminal if none are present or closes terminals that are
 -- currently opened, or opens terminals that were previously closed.
 ---@param size number?
@@ -61,7 +69,8 @@ local function smart_toggle(size, dir, direction, name)
   if not has_open then
     if not ui.open_terminal_view(size, direction) then
       local term_id = terms.get_toggled_id()
-      terms.get_or_create_term(term_id, dir, direction, name):open(size, direction)
+      local term = terms.get_or_create_term(term_id, dir, direction, name)
+      open_or_focus(term, size, direction)
     end
   else
     ui.close_and_save_terminal_view(windows)
@@ -78,7 +87,10 @@ local function toggle_nth_term(num, size, dir, direction, name)
   ui.update_origin_window(term.window)
   term:toggle(size, direction)
   -- Save the terminal in view if it was last closed terminal.
-  if not ui.find_open_windows() then ui.save_terminal_view({ term.id }, term.id) end
+  local tab = ui.scope_tabpage()
+  if (not tab or term.tabpage == tab) and not ui.find_open_windows() then
+    ui.save_terminal_view({ term.id }, term.id)
+  end
 end
 
 ---Close the last window if only a terminal *split* is open
@@ -100,7 +112,8 @@ local function handle_term_enter()
   if term then
     --- FIXME: we have to reset the filetype here because it is reset by other plugins
     --- i.e. telescope.nvim
-    if vim.bo[term.bufnr] ~= constants.FILETYPE then term:__set_ft_options() end
+    if not term.hidden then ui.set_last_focus(term.id) end
+    if vim.bo[term.bufnr].filetype ~= constants.FILETYPE then term:__set_ft_options() end
 
     local closed = close_last_window(term)
     if closed then return end
@@ -126,6 +139,7 @@ local function on_term_open()
     terms.Terminal
       :new({
         id = id,
+        tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
         bufnr = buf,
         window = api.nvim_get_current_win(),
         highlights = config.highlights,
@@ -189,14 +203,15 @@ function M.exec(cmd, num, size, dir, direction, name, go_back, open)
   num = (num and num >= 1) and num or terms.get_toggled_id()
   open = open == nil or open
   local term = terms.get_or_create_term(num, dir, direction, name)
+  if not open then
+    if not term.bufnr or not api.nvim_buf_is_valid(term.bufnr) then term:spawn() end
+    term:write(cmd)
+    return
+  end
   if not term:is_open() then term:open(size, direction) end
   -- going back from floating window closes it
   if term:is_float() then go_back = false end
   if go_back == nil then go_back = true end
-  if not open then
-    term:close()
-    go_back = false
-  end
   term:send(cmd, go_back)
 end
 
@@ -204,7 +219,14 @@ end
 --- @param trim_spaces boolean
 --- @param cmd_data table<string, any>
 function M.send_lines_to_terminal(selection_type, trim_spaces, cmd_data)
-  local id = tonumber(cmd_data.args) or 1
+  local id = tonumber(cmd_data.args)
+  if not id then
+    if config.scope == "tab" then
+      id = terms.get_toggled_id()
+    else
+      id = 1
+    end
+  end
   trim_spaces = trim_spaces == nil or trim_spaces
 
   vim.validate({
@@ -323,22 +345,20 @@ end
 -- If any terminal is open it will be closed
 -- If no terminal exists it will do nothing
 -- If any terminal exists but is not open it will be open
-function M.toggle_all(force)
-  local terminals = terms.get_all()
-
-  if force and ui.find_open_windows() then
-    for _, term in pairs(terminals) do
-      term:close()
+function M.toggle_all()
+  local terminals = terms.get_all(false, ui.scope_tabpage())
+  local any_open = false
+  for _, term in ipairs(terminals) do
+    if term:is_open() then
+      any_open = true
+      break
     end
-  else
-    if not ui.find_open_windows() then
-      for _, term in pairs(terminals) do
-        term:open()
-      end
+  end
+  for _, term in ipairs(terminals) do
+    if any_open then
+      term:close()
     else
-      for _, term in pairs(terminals) do
-        term:close()
-      end
+      term:open()
     end
   end
 end
@@ -372,9 +392,7 @@ local function setup_autocommands(_)
     callback = function()
       config.reset_highlights()
       for _, term in pairs(terms.get_all()) do
-        if term.window and api.nvim_win_is_valid(term.window) then
-          api.nvim_win_call(term.window, function() ui.hl_term(term) end)
-        end
+        if term:is_open() then api.nvim_win_call(term.window, function() ui.hl_term(term) end) end
       end
     end,
   })
@@ -392,7 +410,7 @@ end
 
 ---@param callback fun(t: Terminal?)
 local function get_subject_terminal(callback)
-  local items = terms.get_all(true)
+  local items = terms.get_all(true, ui.scope_tabpage())
   if #items == 0 then return utils.notify("No toggleterms are open yet") end
 
   vim.ui.select(items, {
@@ -414,8 +432,33 @@ local function request_term_name(term)
   end)
 end
 
+---Open or focus a numbered terminal, defaulting to the last visited terminal.
+function M.focus(id)
+  local term = id and id > 0 and terms.get(id, true) or nil
+  if not id or id == 0 then
+    term = terms.get_last_focused()
+    if not term or term.hidden then term = terms.get(terms.get_toggled_id()) end
+    id = nil
+  end
+  open_or_focus(term or terms.get_or_create_term(id))
+end
+
+local function cycle(step, include_hidden)
+  local items = terms.get_all(include_hidden, ui.scope_tabpage())
+  if #items == 0 then return end
+  local current = terms.get_focused_id() or ui.get_last_focus()
+  for i, term in ipairs(items) do
+    if term.id == current then return open_or_focus(items[(i - 1 + step) % #items + 1]) end
+  end
+  open_or_focus(items[step == 1 and 1 or #items])
+end
+
+function M.next(include_hidden) cycle(1, include_hidden) end
+
+function M.prev(include_hidden) cycle(-1, include_hidden) end
+
 local function select_terminal(opts)
-  local terminals = terms.get_all(opts.bang)
+  local terminals = terms.get_all(opts.bang, ui.scope_tabpage())
   if #terminals == 0 then return utils.notify("No toggleterms are open yet", "info") end
   vim.ui.select(terminals, {
     prompt = "Please select a terminal to open (or focus): ",
@@ -423,17 +466,16 @@ local function select_terminal(opts)
   }, function(_, idx)
     local term = terminals[idx]
     if not term then return end
-    if term:is_open() then
-      term:focus()
-    else
-      term:open()
-    end
+    open_or_focus(term)
   end)
 end
 
 local function setup_commands()
   local command = api.nvim_create_user_command
   command("TermSelect", select_terminal, { bang = true })
+  command("TermFocus", function(opts) M.focus(opts.count) end, { count = true })
+  command("TermNext", function(opts) M.next(opts.bang) end, { bang = true })
+  command("TermPrev", function(opts) M.prev(opts.bang) end, { bang = true })
   -- Count is 0 by default
   command(
     "TermExec",

@@ -66,6 +66,8 @@ This plugin only works in _Neovim 0.7_ or newer.
 
 ## Installation
 
+To install the features described here from this fork, select `abhi-k9/toggleterm.nvim` on branch `main`. The examples below target upstream releases.
+
 Using [packer](https://github.com/wbthomason/packer.nvim) in lua
 
 ```lua
@@ -194,7 +196,8 @@ require("toggleterm").setup{
   persist_size = true,
   persist_mode = true, -- if set to true (default) the previous terminal mode will be remembered
   direction = 'vertical' | 'horizontal' | 'tab' | 'float',
-  close_on_exit = true, -- close the terminal window when the process exits
+  scope = "global", -- use "tab" for tab-local terminal views and navigation
+  close_on_exit = true, -- true, false, or "on_success" to keep failed output
   clear_env = false, -- use only environmental variables from `env`, passed to jobstart()
    -- Change the default shell. Can be a string or a function returning a string
   shell = vim.o.shell,
@@ -245,9 +248,7 @@ arguments `size`, `dir`, `direction` and `name`. e.g.
 If `dir` is specified on creation toggle term will open at the specified directory.
 If the terminal has already been opened at a particular directory it will remain in that directory.
 
-The directory can also be specified as `git_dir` which toggleterm will then
-use to try and derive the git repo directory.
-_NOTE_: This will not work for `git-worktrees` or other more complex setups.
+Use `dir=git_dir` to start at the Git worktree root for the current file. Outside a worktree the terminal starts in the editor’s working directory.
 
 If `size` is specified, and the command opens a split (horizontal/vertical) terminal,
 the height/width of all terminals in the same direction will be changed to `size`.
@@ -287,7 +288,7 @@ The `size`, `direction` and `name` arguments are like the `size`, `direction` an
 By default, focus is returned to the original window after executing the command
 (except for floating terminals). Use argument `go_back=0` to disable this behaviour.
 
-You can send commands to a terminal without opening its window by using the `open=0` argument.
+Use `open=0` to send a command in the background. A new terminal starts hidden. An existing terminal keeps its visibility and focus, and neither window hook runs.
 
 see `:h expand()` for more details
 
@@ -303,6 +304,13 @@ and `name` arguments work the same as in `ToggleTerm`.
 This command uses `vim.ui.select` to allow a user to select a terminal to open
 or to focus it if it's already open. This can be useful if you have a lot of
 terminals and want to open a specific one.
+
+### TermFocus, TermNext and TermPrev
+
+Use `:3TermFocus` to open or focus terminal 3. Without a count, `:TermFocus` returns to the last visited non-hidden terminal, falls back to the first, or creates one.
+`:TermNext` and `:TermPrev` cycle through terminal IDs in order and wrap at either end. Add `!` to include terminals marked `hidden = true`. The Lua equivalents are `require("toggleterm").focus(id)`, `.next(include_hidden)`, and `.prev(include_hidden)`.
+
+Set `scope = "tab"` to give each tab its own terminal list, split placement, last focus and toggle history. A terminal opened with `direction = "tab"` shares the scope of the tab that launched it. IDs stay unique across Neovim. Numbered commands can still address a terminal from another tab.
 
 ### Sending lines to the terminal
 
@@ -447,7 +455,7 @@ Terminal:new {
   display_name = string -- the name of the terminal
   direction = string -- the layout for the terminal, same as the main config options
   dir = string -- the directory for the terminal
-  close_on_exit = bool -- close the terminal window when the process exits
+  close_on_exit = "on_success", -- retain the output of a failed process
   highlights = table -- a table with highlights
   env = table -- key:value table with environmental variables passed to jobstart()
   clear_env = bool -- use only environmental variables from `env`, passed to jobstart()

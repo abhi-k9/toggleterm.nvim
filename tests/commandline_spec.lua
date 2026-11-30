@@ -19,6 +19,19 @@ describe("Commandline tests:", function()
     assert.equal("git status", result.cmd)
   end)
 
+  it("parses each quoted argument independently and keeps embedded equals signs", function()
+    local args = parser.parse([[cmd="echo hello" dir='/tmp/build dir' name=a=b size="12" open='0']])
+    assert.same(
+      { cmd = "echo hello", dir = "/tmp/build dir", name = "a=b", size = 12, open = false },
+      args
+    )
+  end)
+
+  it("accepts escaped delimiters and preserves escaped filename expansion", function()
+    local args = parser.parse([[cmd="echo \"hello\" \%"]])
+    assert.equal([[echo "hello" %]], args.cmd)
+  end)
+
   it("should handle non-quoted arguments", function()
     local result = parser.parse("direction=horizontal dir=/test/file.txt")
     assert.is_truthy(result.dir)

@@ -29,26 +29,15 @@ jobs:
 
   stylua:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - uses: JohnnyMorganz/stylua-action@v4
         with:
-          token: ${{ secrets.WORKFLOW_ACCESS_TOKEN }}
-      - uses: JohnnyMorganz/stylua-action@v2
-        with:
-          version: latest
-          token: ${{ secrets.WORKFLOW_ACCESS_TOKEN }}
-          args: --config-path=stylua.toml lua/
-
-      - uses: stefanzweifel/git-auto-commit-action@v4
-        with:
-          commit_message: "style(format): run stylua"
-          branch: ${{ github.head_ref }}
-
-      - name: Push changes
-        uses: ad-m/github-push-action@master
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          branch: ${{ github.ref }}
+          version: v2.3.1
+          token: ${{ github.token }}
+          args: --check --config-path=stylua.toml lua/
 
   docs:
     runs-on: ubuntu-latest

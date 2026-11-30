@@ -1,0 +1,192 @@
+_G.IS_TEST = true
+
+local api, fn = vim.api, vim.fn
+local toggleterm = require("toggleterm")
+local terms = require("toggleterm.terminal")
+local Terminal = terms.Terminal
+
+describe("Terminal workflows", function()
+  local cwd, temp
+  before_each(function()
+    cwd = fn.getcwd()
+    temp = fn.tempname()
+    fn.mkdir(temp, "p")
+    toggleterm.setup({
+      scope = "global",
+      autochdir = false,
+      start_in_insert = false,
+      persist_mode = false,
+    })
+  end)
+
+  after_each(function()
+    terms.__reset()
+    vim.cmd("silent! tabonly!")
+    vim.cmd("silent! only!")
+    vim.cmd("enew!")
+    vim.cmd("cd " .. fn.fnameescape(cwd))
+    fn.delete(temp, "rf")
+  end)
+
+  local function assert_job_directory(term, expected)
+    local output = temp .. "/pwd"
+    term:write("pwd > " .. fn.shellescape(output))
+    assert.is_true(
+      vim.wait(
+        2000,
+        function() return fn.filereadable(output) == 1 and #fn.readfile(output) > 0 end
+      )
+    )
+    assert.equals(expected, fn.readfile(output)[1])
+  end
+
+  it("keeps a reused editor split and focus when its old job exits", function()
+    local term = Terminal:new():toggle()
+    local win = term.window
+    vim.cmd("enew")
+    local editor = api.nvim_get_current_buf()
+    term:write("exit 0")
+    assert.is_true(vim.wait(2000, function() return not api.nvim_buf_is_valid(term.bufnr) end))
+    assert.equals(win, api.nvim_get_current_win())
+    assert.equals(editor, api.nvim_win_get_buf(win))
+  end)
+
+  it("preserves another window's focus when a visible job exits", function()
+    local term = Terminal:new():toggle()
+    vim.cmd("aboveleft new")
+    local editor = api.nvim_get_current_win()
+    term:write("exit 0")
+    assert.is_true(vim.wait(2000, function() return not api.nvim_buf_is_valid(term.bufnr) end))
+    assert.equals(editor, api.nvim_get_current_win())
+  end)
+
+  it("runs in the new shell directory after reopening with autochdir", function()
+    local project = temp .. "/project with spaces"
+    fn.mkdir(project)
+    toggleterm.setup({ autochdir = true })
+    local term = Terminal:new():toggle()
+    term:close()
+    vim.cmd("cd " .. fn.fnameescape(project))
+    term:open()
+    assert_job_directory(term, project)
+  end)
+
+  it("resolves git_dir from a file in a nested directory with spaces", function()
+    local root = temp .. "/my repo"
+    fn.mkdir(root .. "/src", "p")
+    fn.system({ "git", "-C", root, "init", "-q" })
+    assert.equals(0, vim.v.shell_error)
+    vim.cmd("edit " .. fn.fnameescape(root .. "/src/example.txt"))
+    vim.cmd("1ToggleTerm dir=git_dir")
+    assert_job_directory(terms.get(1), root)
+  end)
+
+  it("executes in a new, hidden or visible job without opening or focusing a window", function()
+    local opens, closes = 0, 0
+    local editor = api.nvim_get_current_win()
+    toggleterm.setup({
+      on_open = function() opens = opens + 1 end,
+      on_close = function() closes = closes + 1 end,
+    })
+    local out = temp .. "/output"
+    local command = [[1TermExec cmd="echo ran >> ]] .. out .. [[" open=0]]
+    vim.cmd(command)
+    local term = terms.get(1)
+    local job = term.job_id
+    vim.cmd(command)
+    assert.same(
+      { 0, 0, editor, false },
+      { opens, closes, api.nvim_get_current_win(), term:is_open() }
+    )
+    term:open()
+    api.nvim_set_current_win(editor)
+    vim.cmd(command)
+    assert.same(
+      { 1, 0, editor, true },
+      { opens, closes, api.nvim_get_current_win(), term:is_open() }
+    )
+    assert.equals(job, term.job_id)
+    assert.is_true(
+      vim.wait(2000, function() return fn.filereadable(out) == 1 and #fn.readfile(out) == 3 end)
+    )
+  end)
+
+  it("keeps failed output selectable and releases the id when wiped", function()
+    local exit_code
+    local term = Terminal:new({
+      close_on_exit = "on_success",
+      on_exit = function(_, _, code) exit_code = code end,
+    }):toggle()
+    term:close()
+    term:write("echo failed && exit 1")
+    assert.is_true(vim.wait(2000, function() return exit_code ~= nil end))
+    assert.equals(1, exit_code)
+    assert.equals(term, terms.get(term.id))
+    vim.cmd(term.id .. "TermFocus")
+    assert.is_true(term:is_focused())
+    term:shutdown()
+    assert.is_nil(terms.get(term.id))
+  end)
+
+  it("closes successful jobs when configured globally", function()
+    toggleterm.setup({ close_on_exit = "on_success" })
+    local term = Terminal:new():toggle()
+    term:write("exit 0")
+    assert.is_true(vim.wait(2000, function() return not api.nvim_buf_is_valid(term.bufnr) end))
+    assert.is_nil(terms.get(term.id))
+  end)
+
+  it("restores and cycles only the active tab's terminals", function()
+    toggleterm.setup({ scope = "tab" })
+    vim.cmd("1ToggleTerm")
+    local first = terms.get(1)
+    local tab1 = api.nvim_get_current_tabpage()
+    vim.cmd("tabnew")
+    local tab2 = api.nvim_get_current_tabpage()
+    vim.cmd("ToggleTerm")
+    local second = terms.get(2)
+    assert.equals(tab2, api.nvim_win_get_tabpage(second.window))
+    vim.cmd("TermNew")
+    local third = terms.get(3)
+    vim.cmd("TermNext")
+    assert.is_true(second:is_focused())
+    vim.cmd("ToggleTerm")
+    assert.is_true(first:is_open())
+    assert.is_false(second:is_open())
+    assert.is_false(third:is_open())
+    api.nvim_set_current_tabpage(tab1)
+    vim.cmd("ToggleTerm")
+    assert.is_false(first:is_open())
+    api.nvim_set_current_tabpage(tab2)
+    vim.cmd("ToggleTerm")
+    assert.is_true(second:is_focused())
+    assert.is_true(third:is_open())
+    vim.cmd("TermPrev")
+    assert.is_true(third:is_focused())
+    vim.cmd("ToggleTermToggleAll")
+    assert.is_false(second:is_open())
+    api.nvim_set_current_tabpage(tab1)
+    vim.cmd("TermFocus")
+    assert.is_true(first:is_focused())
+  end)
+
+  it(
+    "focuses idempotently and cycles across sparse ids, optionally including hidden terminals",
+    function()
+      vim.cmd("4TermFocus")
+      local first = terms.get(4)
+      local hidden = Terminal:new({ id = 8, hidden = true })
+      hidden:spawn()
+      vim.cmd("12TermFocus")
+      local last = terms.get(12)
+      vim.cmd("12TermFocus")
+      assert.is_true(last:is_focused())
+      vim.cmd("TermNext")
+      assert.is_true(first:is_focused())
+      vim.cmd("TermPrev")
+      assert.is_true(last:is_focused())
+      vim.cmd("TermPrev!")
+      assert.is_true(hidden:is_focused())
+    end
+  )
+end)

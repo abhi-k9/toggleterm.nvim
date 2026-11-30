@@ -3,13 +3,6 @@ local u = require("toggleterm.utils")
 
 local M = {}
 
-local p = {
-  single = "'(.-)'",
-  double = '"(.-)"',
-}
-
-local is_windows = vim.loop.os_uname().version:match("Windows")
-
 ---@class ParsedArgs
 ---@field direction string?
 ---@field cmd string?
@@ -22,44 +15,48 @@ local is_windows = vim.loop.os_uname().version:match("Windows")
 ---Take a users command arguments in the format "cmd='git commit' dir=~/dotfiles"
 ---and parse this into a table of arguments
 ---{cmd = "git commit", dir = "~/dotfiles"}
----@see https://stackoverflow.com/a/27007701
 ---@param args string
 ---@return ParsedArgs
 function M.parse(args)
   local result = {}
-  if args then
-    local quotes = args:match(p.single) and p.single or args:match(p.double) and p.double or nil
-    if quotes then
-      -- 1. extract the quoted command
-      local pattern = "(%S+)=" .. quotes
-      for key, value in args:gmatch(pattern) do
-        -- Check if the current OS is Windows so we can determine if +shellslash
-        -- exists and if it exists, then determine if it is enabled. In that way,
-        -- we can determine if we should match the value with single or double quotes.
-        if is_windows then
-          quotes = not vim.opt.shellslash:get() and quotes or p.single
-        else
-          quotes = p.single
+  local pos = 1
+  args = args or ""
+  while pos <= #args do
+    local first, last, key = args:find("([%w_]+)=", pos)
+    if not first then break end
+    pos = last + 1
+    local quote = args:sub(pos, pos)
+    local value
+    if quote == "'" or quote == '"' then
+      local parts = {}
+      pos = pos + 1
+      local start = pos
+      while true do
+        local stop = args:find(quote, pos, true)
+        if not stop then error("Unclosed quote for " .. key) end
+        local segment = args:sub(start, stop - 1)
+        local slashes = segment:match("(\\*)$")
+        if #slashes % 2 == 0 then
+          table.insert(parts, segment)
+          pos = stop + 1
+          break
         end
-        value = fn.shellescape(value)
-        result[vim.trim(key)] = fn.expandcmd(value:match(quotes))
+        table.insert(parts, segment:sub(1, -2) .. quote)
+        start = stop + 1
+        pos = start
       end
-      -- 2. then remove it from the rest of the argument string
-      args = args:gsub(pattern, "")
+      value = fn.expandcmd(table.concat(parts))
+    else
+      local stop = args:find("%s", pos) or #args + 1
+      value = args:sub(pos, stop - 1)
+      pos = stop
     end
-
-    for _, part in ipairs(vim.split(args, " ")) do
-      if #part > 1 then
-        local arg = vim.split(part, "=")
-        local key, value = arg[1], arg[2]
-        if key == "size" then
-          value = tonumber(value)
-        elseif key == "go_back" or key == "open" then
-          value = value ~= "0"
-        end
-        result[key] = value
-      end
+    if key == "size" then
+      value = tonumber(value)
+    elseif key == "go_back" or key == "open" then
+      value = value ~= "0"
     end
+    result[key] = value
   end
   return result
 end

@@ -28,7 +28,8 @@ local function shade(color, factor) return colors.shade_color(color, factor) end
 --- @field start_in_insert boolean
 --- @field persist_size boolean
 --- @field persist_mode boolean
---- @field close_on_exit boolean
+--- @field scope "global"|"tab"
+--- @field close_on_exit boolean|"on_success"
 --- @field clear_env boolean
 --- @field direction  '"horizontal"' | '"vertical"' | '"float"'
 --- @field shading_factor number
@@ -53,6 +54,7 @@ local config = {
   start_in_insert = true,
   persist_size = true,
   persist_mode = true,
+  scope = "global",
   close_on_exit = true,
   clear_env = false,
   direction = "horizontal",

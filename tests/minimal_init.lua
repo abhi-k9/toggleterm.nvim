@@ -25,7 +25,7 @@ end
 function M.setup()
   vim.cmd([[set runtimepath=$VIMRUNTIME]])
   vim.opt.runtimepath:append(M.root())
-  vim.opt.packpath = { M.root(".tests/site") }
+  vim.opt.packpath = { M.root(".tests/site"), vim.env.VIMRUNTIME }
   M.load("nvim-lua/plenary.nvim")
   vim.env.XDG_CONFIG_HOME = M.root(".tests/config")
   vim.env.XDG_DATA_HOME = M.root(".tests/data")

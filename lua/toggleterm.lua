@@ -58,8 +58,8 @@ local function open_or_focus(term, size, direction)
   end
 end
 
--- Creates a new terminal if none are present or closes terminals that are
--- currently opened, or opens terminals that were previously closed.
+-- An unnumbered toggle remembers the visible group and its focused terminal.
+-- Without a saved view, it opens the first listed terminal or starts a shell.
 ---@param size number?
 ---@param dir string?
 ---@param direction string?
@@ -110,9 +110,8 @@ end
 local function handle_term_enter()
   local _, term = terms.identify()
   if term then
-    --- FIXME: we have to reset the filetype here because it is reset by other plugins
-    --- i.e. telescope.nvim
     if not term.hidden then ui.set_last_focus(term.id) end
+    -- Other plugins can reset the filetype while the buffer is hidden.
     if vim.bo[term.bufnr].filetype ~= constants.FILETYPE then term:__set_ft_options() end
 
     local closed = close_last_window(term)
@@ -204,6 +203,8 @@ function M.exec(cmd, num, size, dir, direction, name, go_back, open)
   open = open == nil or open
   local term = terms.get_or_create_term(num, dir, direction, name)
   if not open then
+    -- A background command needs only the job channel. Opening its window
+    -- would move focus and invoke the window callbacks.
     if not term.bufnr or not api.nvim_buf_is_valid(term.bufnr) then term:spawn() end
     term:write(cmd)
     return
@@ -321,13 +322,8 @@ function M.new(size, dir, direction, name)
   toggle_nth_term(terms.next_id(), size, dir, direction, name)
 end
 
---- If a count is provided we operate on the specific terminal buffer
---- i.e. 2ToggleTerm => open or close Term 2
---- if the count is 1 we use a heuristic which is as follows
---- if there is no open terminal window we toggle the first one i.e. assumed
---- to be the primary. However if several are open we close them.
---- this can be used with the count commands to allow specific operations
---- per term or mass actions
+---A positive count toggles one terminal by ID, creating it if necessary.
+---With no count (or zero from a mapping), toggle the saved group of windows.
 --- @param count number?
 --- @param size number?
 --- @param dir string?
@@ -341,10 +337,7 @@ function M.toggle(count, size, dir, direction, name)
   end
 end
 
--- Toggle all terminals
--- If any terminal is open it will be closed
--- If no terminal exists it will do nothing
--- If any terminal exists but is not open it will be open
+---Close all listed terminals in scope if any is visible, otherwise open them all.
 function M.toggle_all()
   local terminals = terms.get_all(false, ui.scope_tabpage())
   local any_open = false
@@ -432,7 +425,9 @@ local function request_term_name(term)
   end)
 end
 
----Open or focus a numbered terminal, defaulting to the last visited terminal.
+---Open or focus a numbered terminal. Without an ID, prefer the last visited
+---listed terminal in scope, then the first listed terminal, then a new one.
+---@param id number?
 function M.focus(id)
   local term = id and id > 0 and terms.get(id, true) or nil
   if not id or id == 0 then
@@ -453,8 +448,12 @@ local function cycle(step, include_hidden)
   open_or_focus(items[step == 1 and 1 or #items])
 end
 
+---Focus the next terminal by ID, wrapping at the end of the scoped list.
+---@param include_hidden boolean? include custom terminals marked hidden
 function M.next(include_hidden) cycle(1, include_hidden) end
 
+---Focus the previous terminal by ID, wrapping at the start of the scoped list.
+---@param include_hidden boolean? include custom terminals marked hidden
 function M.prev(include_hidden) cycle(-1, include_hidden) end
 
 local function select_terminal(opts)

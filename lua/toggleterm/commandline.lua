@@ -12,9 +12,8 @@ local M = {}
 ---@field go_back boolean?
 ---@field open boolean?
 
----Take a users command arguments in the format "cmd='git commit' dir=~/dotfiles"
----and parse this into a table of arguments
----{cmd = "git commit", dir = "~/dotfiles"}
+---Parse Ex command key=value pairs. Quoted values can contain spaces and
+---use Neovim command-line expansion (for example, %:p for the current file).
 ---@param args string
 ---@return ParsedArgs
 function M.parse(args)
@@ -36,6 +35,7 @@ function M.parse(args)
         if not stop then error("Unclosed quote for " .. key) end
         local segment = args:sub(start, stop - 1)
         local slashes = segment:match("(\\*)$")
+        -- An odd run escapes the quote. Consume only the backslash that quotes it.
         if #slashes % 2 == 0 then
           table.insert(parts, segment)
           pos = stop + 1

@@ -18,10 +18,10 @@ local function shade(color, factor) return colors.shade_color(color, factor) end
 --- @field horizontal_breakpoint number
 
 --- @class ToggleTermConfig
---- @field size number
+--- @field size number|fun(term: Terminal):number
 --- @field shade_filetypes string[]
 --- @field hide_numbers boolean
---- @field open_mapping string | string[]
+--- @field open_mapping? string|string[]
 --- @field shade_terminals boolean
 --- @field insert_mappings boolean
 --- @field terminal_mappings boolean
@@ -31,7 +31,7 @@ local function shade(color, factor) return colors.shade_color(color, factor) end
 --- @field scope "global"|"tab"
 --- @field close_on_exit boolean|"on_success"
 --- @field clear_env boolean
---- @field direction  '"horizontal"' | '"vertical"' | '"float"'
+--- @field direction "horizontal"|"vertical"|"float"|"tab"
 --- @field shading_factor number
 --- @field shading_ratio number
 --- @field shell string|fun():string

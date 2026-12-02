@@ -49,11 +49,12 @@ end
 --- @class TerminalState
 --- @field mode Mode
 
----@type Terminal[]
+-- IDs are shared across tabs and can have gaps after a buffer is wiped.
+---@type table<number, Terminal>
 local terminals = {}
 
 --- @class TermCreateArgs
---- @field newline_chr? string user specified newline chararacter
+--- @field newline_chr? string line ending appended when writing to the job
 --- @field cmd? string a custom command to run
 --- @field direction? string the layout style for the terminal
 --- @field id number?
@@ -61,7 +62,7 @@ local terminals = {}
 --- @field dir string? the directory for the terminal
 --- @field count number? the count that triggers that specific terminal
 --- @field display_name string?
---- @field hidden boolean? whether or not to include this terminal in the terminals list
+--- @field hidden boolean? omit this terminal from the default picker and navigation
 --- @field close_on_exit boolean|"on_success"|nil whether or not to close the terminal window when the process exits
 --- @field auto_scroll boolean? whether or not to scroll down on terminal output
 --- @field float_opts table<string, any>?
@@ -86,7 +87,7 @@ local terminals = {}
 --- @field dir string the directory for the terminal
 --- @field name string the name of the terminal
 --- @field count number the count that triggers that specific terminal
---- @field hidden boolean whether or not to include this terminal in the terminals list
+--- @field hidden boolean omit this terminal from the default picker and navigation
 --- @field close_on_exit boolean|"on_success"|nil whether or not to close the terminal window when the process exits
 --- @field auto_scroll boolean? whether or not to scroll down on terminal output
 --- @field float_opts table<string, any>?
@@ -115,7 +116,7 @@ function M.next_id()
   return id
 end
 
----Get an opened (valid) toggle terminal by id, defaults to the first opened
+---Return the ID at a position in the scoped list, sorted by ID regardless of window visibility.
 ---@param position number?
 ---@return number?
 function M.get_toggled_id(position)
@@ -154,8 +155,8 @@ local function on_vim_resized(id)
   ui.update_float(term)
 end
 
---- Remove the in memory reference to the no longer open terminal
---- @param num number
+---A delayed buffer event can arrive after another terminal has claimed the ID.
+---@param term Terminal
 local function delete(term)
   if terminals[term.id] == term then terminals[term.id] = nil end
 end
@@ -167,6 +168,7 @@ local function setup_buffer_autocommands(term)
     buffer = term.bufnr,
     group = AUGROUP,
     callback = function()
+      -- Keep failed jobs in the picker until the user wipes their output buffer.
       if term.close_on_exit ~= "on_success" or vim.v.event.status == 0 then delete(term) end
     end,
   })
@@ -229,7 +231,7 @@ function Terminal:new(term)
   term.on_exit = vim.F.if_nil(term.on_exit, conf.on_exit)
   term.__state = { mode = "?" }
   if term.close_on_exit == nil then term.close_on_exit = conf.close_on_exit end
-  -- Add the newly created terminal to the list of all terminals
+  -- Registration happens at spawn time. Two unspawned objects can request the same ID.
   ---@diagnostic disable-next-line: return-type-mismatch
   return setmetatable(term, self)
 end
@@ -290,6 +292,7 @@ end
 ---@package
 function Terminal:_display_name() return self.display_name or vim.split(self.name, ";")[1] end
 
+---Hide the window and keep the buffer and running job available for reopening.
 function Terminal:close()
   if not self:is_open() then return end
   local focused = self:is_focused()
@@ -302,6 +305,7 @@ function Terminal:close()
   end
 end
 
+---Close the window, wipe its buffer and release the ID.
 function Terminal:shutdown()
   if self:is_open() then self:close() end
   ui.delete_buf(self)
@@ -389,6 +393,7 @@ local function __handle_exit(term)
   return function(job, code, event)
     term.exit_code = code
     if term.on_exit then term:on_exit(job, code, event) end
+    -- The exit hook may have replaced this job or buffer. Only clean up the job that exited.
     if term.bufnr ~= bufnr or term.job_id ~= job then return end
     if term.close_on_exit == true or (term.close_on_exit == "on_success" and code == 0) then
       term:close()
@@ -605,8 +610,9 @@ function M.find(predicate)
   return nil
 end
 
----Return the potentially non contiguous map of terminals as a sorted array
----@param include_hidden boolean? whether or nor to filter out hidden
+---List registered terminals in ID order, including those with closed windows.
+---@param include_hidden boolean? include terminals marked hidden
+---@param tabpage number? owning tabpage handle, or nil for all tabs
 ---@return Terminal[]
 function M.get_all(include_hidden, tabpage)
   local result = {}

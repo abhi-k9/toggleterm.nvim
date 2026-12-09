@@ -28,6 +28,8 @@ describe("Terminal workflows", function()
     fn.delete(temp, "rf")
   end)
 
+  -- Ask the child shell for its directory. Checking term.dir alone would only
+  -- verify the Lua bookkeeping and could miss a failed directory change.
   local function assert_job_directory(term, expected)
     local output = temp .. "/pwd"
     term:write("pwd > " .. fn.shellescape(output))

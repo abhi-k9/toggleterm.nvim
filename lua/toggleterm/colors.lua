@@ -1,3 +1,5 @@
+-- Translate colorscheme values and user highlight options into Neovim highlight groups.
+
 local api = vim.api
 local bit = require("bit")
 -----------------------------------------------------------
@@ -18,7 +20,7 @@ end
 
 -- SOURCE: https://stackoverflow.com/questions/5560248/programmatically-lighten-or-darken-a-hex-color-or-rgb-and-blend-colors
 -- @see: https://stackoverflow.com/questions/37796287/convert-decimal-to-hex-in-lua-4
---- Shade Color generate
+---Scale RGB channels by a percentage for the terminal background.
 --- @param color string hex color
 --- @param percent number
 --- @return string
@@ -34,7 +36,7 @@ function M.shade_color(color, percent)
   return "#" .. string.format("%02x%02x%02x", r, g, b)
 end
 
---- Determine whether to use black or white text
+---Classify the background so config.lua can choose the direction of shading.
 --- Ref:
 --- 1. https://stackoverflow.com/a/1855903/837964
 --- 2. https://stackoverflow.com/a/596243
@@ -45,7 +47,6 @@ function M.color_is_bright(hex)
   if not r or not g or not b then return false end
   -- Counting the perceptive luminance - human eye favors green color
   local luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  -- If luminance is > 0.5 -> Bright colors, black font else Dark colors, white font
   return luminance > 0.5
 end
 
@@ -73,6 +74,8 @@ end
 -- Darken Terminal
 -----------------------------------------------------------
 
+-- nvim_set_hl takes individual style flags. GUI flags live on the highlight
+-- itself, while cterm styles occupy a nested table.
 local function convert_attributes(result, key, value)
   local target = result
   if key == "cterm" then

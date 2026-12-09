@@ -17,8 +17,8 @@ describe("Terminal state - ", function()
 
   after_each(function() require("toggleterm.terminal").__reset() end)
 
-  -- TODO: this test fails because (I think) the shell takes some time to start up and
-  -- and so the right autocommands haven't fired yet
+  -- These pending cases describe mode persistence. A reliable test needs to
+  -- observe the terminal mode transition before it switches windows again.
   pending("should persist the terminal state when the window is closed", function()
     vim.cmd("edit test.txt")
     local term = Terminal:new():toggle()

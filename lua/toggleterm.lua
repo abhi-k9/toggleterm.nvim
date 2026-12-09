@@ -1,3 +1,6 @@
+-- Public Lua entry points and Ex commands. This module chooses which terminal to
+-- act on. terminal.lua owns its job and ui.lua manages the windows.
+
 local api = vim.api
 local fn = vim.fn
 
@@ -35,7 +38,7 @@ end
 
 local function setup_global_mappings()
   local mapping = config.open_mapping
-  -- v:count defaults the count to 0 but if a count is passed in uses that instead
+  -- Preserve the distinction between no count (the saved view) and an explicit ID.
   if mapping then
     utils.key_map("n", mapping, '<Cmd>execute v:count . "ToggleTerm"<CR>', {
       desc = "Toggle Terminal",
@@ -93,7 +96,7 @@ local function toggle_nth_term(num, size, dir, direction, name)
   end
 end
 
----Close the last window if only a terminal *split* is open
+---Try to show the next listed buffer when a terminal split is the last window.
 ---@param term Terminal
 ---@return boolean
 local function close_last_window(term)
@@ -131,6 +134,8 @@ local function handle_term_leave()
   if term:is_float() then term:close() end
 end
 
+-- A marked terminal buffer can outlive its Lua registry entry. Reattach to the
+-- existing job using its buffer metadata when Neovim raises TermOpen.
 local function on_term_open()
   local id, term = terms.identify()
   if not term then
@@ -305,6 +310,7 @@ function M.toggle_command(args, count)
   M.toggle(count, parsed.size, parsed.dir, parsed.direction, parsed.name)
 end
 
+-- The winbar format in ui.winbar refers to this callback by its global Lua name.
 function _G.___toggleterm_winbar_click(id)
   if id then
     local term = terms.get_or_create_term(id)
@@ -359,6 +365,8 @@ end
 ---@param _ ToggleTermConfig
 local function setup_autocommands(_)
   api.nvim_create_augroup(AUGROUP, { clear = true })
+  -- terminal.__spawn appends the ID using the shell's comment syntax. These
+  -- patterns match the resulting buffer names for POSIX shells and cmd.exe.
   local toggleterm_pattern = { "term://*#toggleterm#*", "term://*::toggleterm::*" }
 
   api.nvim_create_autocmd("BufEnter", {
@@ -533,6 +541,7 @@ local function setup_commands()
   end, { nargs = "?", count = true })
 end
 
+---Enable the plugin in this Neovim instance. Commands read the merged config at use time.
 function M.setup(user_prefs)
   local conf = config.set(user_prefs)
   setup_global_mappings()

@@ -1,12 +1,11 @@
 local M = {}
------------------------------------------------------------
--- Constants
------------------------------------------------------------
+-- The filetype also forms part of the marker embedded in terminal buffer names.
 M.FILETYPE = "toggleterm"
--- -30 and -3 is a magic number based on manual testing of what looks good
+-- Dark backgrounds use the percentage directly. On bright backgrounds the
+-- ratio reverses its sign so the terminal background gets lighter.
 M.shading_amount = -30
 M.shading_ratio = -3
--- Highlight group name prefix
+-- ui.hl_term appends the terminal ID and the original highlight group name.
 M.highlight_group_name_prefix = "ToggleTerm"
 
 return M

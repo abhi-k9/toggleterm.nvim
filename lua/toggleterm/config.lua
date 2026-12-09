@@ -1,3 +1,5 @@
+-- Defaults and effective configuration shared by commands, terminals and windows.
+
 local colors = require("toggleterm.colors")
 local constants = require("toggleterm.constants")
 local utils = require("toggleterm.utils")
@@ -30,17 +32,17 @@ local function shade(color, factor) return colors.shade_color(color, factor) end
 --- @field persist_mode boolean
 --- @field scope "global"|"tab"
 --- @field close_on_exit boolean|"on_success"
+--- @field env? table<string, string> variables inherited by new terminals
 --- @field clear_env boolean
 --- @field direction "horizontal"|"vertical"|"float"|"tab"
 --- @field shading_factor number
 --- @field shading_ratio number
 --- @field shell string|fun():string
 --- @field auto_scroll boolean
---- @field float_opts table<string, any>
+--- @field float_opts table<string, any> floating window geometry, border, blend and title_pos
 --- @field highlights ToggleTermHighlights
 --- @field winbar WinbarOpts
 --- @field autochdir boolean
---- @field title_pos '"left"' | '"center"' | '"right"'
 --- @field responsiveness Responsiveness
 
 ---@type ToggleTermConfig
@@ -76,13 +78,8 @@ local config = {
   },
 }
 
----Derive the highlights for a toggleterm and merge these with the user's preferences
----A few caveats must be noted. Since I link the normal and float border to the Normal
----highlight this has to be done carefully as if the user has specified any Float highlights
----themselves merging will result in a mix of user highlights and the link key which is invalid
----so I check that they have not attempted to highlight these themselves. Also
----if they have chosen to shade the terminal then this takes priority over their own highlights
----since they can't have it both ways i.e. custom highlighting and shading
+---Float groups inherit Normal unless the user supplies attributes for them.
+---Apply shading last so the terminal background stays consistent across groups.
 ---@param conf ToggleTermConfig
 ---@return ToggleTermHighlights
 local function get_highlights(conf)
@@ -116,7 +113,7 @@ local function get_highlights(conf)
       StatusLine = { guibg = terminal_bg },
       StatusLineNC = { guibg = terminal_bg },
     }
-    -- TODO: Move this to the main overrides block once nvim 0.8 is stable
+    -- Winbar highlights apply to Neovim 0.8 and later.
     if nightly then
       winbar_inactive_opts.guibg = terminal_bg
       winbar_active_opts.guibg = terminal_bg
@@ -153,6 +150,8 @@ function M.set(user_conf)
   return config
 end
 
+-- Field access such as config.direction reads the latest merged table, even
+-- if the caller imported this module before setup().
 ---@return ToggleTermConfig
 return setmetatable(M, {
   __index = function(_, k) return config[k] end,

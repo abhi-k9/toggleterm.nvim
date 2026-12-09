@@ -1,3 +1,6 @@
+-- Window layout, focus restoration and terminal appearance. Job lifetime and
+-- ID allocation belong to terminal.lua.
+
 local M = {}
 
 local lazy = require("toggleterm.lazy")
@@ -16,6 +19,8 @@ local fn = vim.fn
 local fmt = string.format
 local api = vim.api
 
+-- Split dimensions are shared by direction. View history and focus use state()
+-- below, which selects global storage or the owning tab.
 local persistent = {}
 local global_state = {}
 
@@ -36,6 +41,10 @@ end
 function M.set_last_focus(id) state().toggleterm_last_focus = id end
 
 function M.get_last_focus() return state().toggleterm_last_focus end
+
+---@class TerminalView
+---@field terminals number[] terminal IDs in saved window order
+---@field focus_term_id number? ID to focus after restoring the view
 
 --- @class TerminalWindow
 --- @field term_id number ID for the terminal in the window
@@ -196,11 +205,8 @@ local function default_compare(buf)
   return vim.bo[buf].filetype == constants.FILETYPE or vim.b[buf].toggle_number ~= nil
 end
 
---- Find the first open terminal window
---- by iterating all windows and matching the
---- containing buffers filetype with the passed in
---- comparator function or the default which matches
---- the filetype
+---Collect matching windows for a layout operation. Tab scope searches the
+---current physical tab, even when its history belongs to a launching tab.
 --- @param comparator function?
 --- @return boolean, TerminalWindow[]
 function M.find_open_windows(comparator)
@@ -319,8 +325,8 @@ function M.open_split(size, term)
   local commands = split_commands[term.direction]
 
   if has_open then
-    -- we need to be in the terminal window most recently opened
-    -- in order to split it
+    -- Split the last terminal in the discovered layout so the new terminal
+    -- sits alongside its peers even when invoked from an editor window.
     local split_win = windows[#windows]
     if config.persist_size then M.save_window_size(term.direction, split_win.window) end
     api.nvim_set_current_win(split_win.window)
@@ -341,14 +347,12 @@ end
 
 --- @param term Terminal
 function M.open_tab(term)
-  -- Open the current buffer in a tab (use tabnew due to issue #95)
+  -- Capture the owner before tabedit makes the new tab current.
   local owner = M.scope_tabpage()
   vim.cmd("tabedit new")
   if owner then vim.t.toggleterm_owner = owner end
-  -- tabnew creates an empty no name buffer so we set it to be wiped once it's replaced
-  -- by the terminal buffer
+  -- Wipe the temporary buffer when the terminal takes over its window.
   vim.bo.bufhidden = "wipe"
-  -- Replace the current window with a tab
   create_term_buf_if_needed(term)
 end
 
@@ -423,7 +427,8 @@ function M.is_float(window) return fn.win_gettype(window) == "popup" end
 --- @param bufnr number
 function M.find_windows_by_bufnr(bufnr) return fn.win_findbuf(bufnr) end
 
----Return whether or not the terminal passed in has an open window
+---A valid window handle can now display an editor buffer. Check both handles
+---before scrolling or closing on behalf of a job, including during output callbacks.
 ---@param term Terminal
 ---@return boolean
 function M.term_has_open_win(term)
@@ -470,8 +475,7 @@ function M.open_terminal_view(size, direction)
   return opened
 end
 
----Save the terminal view with the just closed terminals and the previously
---focused terminal.
+---Save IDs so a later toggle can recreate the windows and restore focus.
 ---@param terminals number[]
 ---@param focus_term_id number?
 function M.save_terminal_view(terminals, focus_term_id)

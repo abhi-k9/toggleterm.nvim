@@ -1,9 +1,8 @@
 local lazy = {}
 
---- Require on index.
----
---- Will only require the module after the first index of a module.
---- Only works for modules that export a table.
+---Forward field reads and writes to a table-valued module. terminal.lua and
+---ui.lua use these proxies to refer to each other during initialization.
+---The first field access loads the target. Later calls to require use Lua's cache.
 ---@param require_path string
 ---@return table
 lazy.require = function(require_path)

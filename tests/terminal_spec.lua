@@ -18,7 +18,7 @@ local Terminal = t.Terminal
 ---@type fun(): Terminal[]
 local get_all = t.get_all
 
----Return if a terminal has windows
+---Inspect the editor layout independently of the window handle cached on term.
 ---@param term table
 ---@return boolean, TerminalWindow[]
 local function term_has_windows(term)

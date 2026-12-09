@@ -1,3 +1,6 @@
+-- Terminal objects tie a plugin ID to a Neovim job, its buffer and its current
+-- window. The buffer and job can survive many window open/close cycles.
+
 local M = {}
 
 local lazy = require("toggleterm.lazy")
@@ -54,6 +57,8 @@ end
 local terminals = {}
 
 --- @class TermCreateArgs
+--- @field env? table<string, string> variables passed to the terminal process
+--- @field clear_env? boolean start with a clean job environment
 --- @field newline_chr? string line ending appended when writing to the job
 --- @field cmd? string a custom command to run
 --- @field direction? string the layout style for the terminal
@@ -63,7 +68,7 @@ local terminals = {}
 --- @field count number? the count that triggers that specific terminal
 --- @field display_name string?
 --- @field hidden boolean? omit this terminal from the default picker and navigation
---- @field close_on_exit boolean|"on_success"|nil whether or not to close the terminal window when the process exits
+--- @field close_on_exit? boolean|"on_success" true closes on any exit, "on_success" only on status zero
 --- @field auto_scroll boolean? whether or not to scroll down on terminal output
 --- @field float_opts table<string, any>?
 --- @field on_stdout fun(t: Terminal, job: number, data: string[]?, name: string?)?
@@ -78,17 +83,17 @@ local terminals = {}
 --- @field cmd string
 --- @field direction string the layout style for the terminal
 --- @field id number
---- @field tabpage number owning tabpage handle
---- @field bufnr number
---- @field window number
+--- @field tabpage? number owning tabpage handle assigned when opened or spawned
+--- @field bufnr? number Neovim buffer holding the terminal output
+--- @field window? number last window handle (use is_open() to check ownership)
 --- @field exit_code integer? exit status once the job finishes
---- @field job_id number
+--- @field job_id? number channel returned by termopen()
 --- @field highlights table<string, table<string, string>>
 --- @field dir string the directory for the terminal
 --- @field name string the name of the terminal
 --- @field count number the count that triggers that specific terminal
 --- @field hidden boolean omit this terminal from the default picker and navigation
---- @field close_on_exit boolean|"on_success"|nil whether or not to close the terminal window when the process exits
+--- @field close_on_exit? boolean|"on_success" true closes on any exit, "on_success" only on status zero
 --- @field auto_scroll boolean? whether or not to scroll down on terminal output
 --- @field float_opts table<string, any>?
 --- @field display_name string?
@@ -208,8 +213,7 @@ end
 ---@return Terminal
 function Terminal:new(term)
   term = term or {}
-  --- If we try to create a new terminal, but the id is already
-  --- taken, return the terminal with the containing id
+  -- Counted commands reuse the registered object, including its running job.
   local id = term.count or term.id
   if id and terminals[id] then return terminals[id] end
   local conf = config.get()
@@ -219,6 +223,7 @@ function Terminal:new(term)
   term.id = id or M.next_id()
   term.display_name = term.display_name
   term.float_opts = vim.tbl_deep_extend("keep", term.float_opts or {}, conf.float_opts)
+  -- Inherit only omitted options so a per-terminal false can override a true default.
   term.clear_env = vim.F.if_nil(term.clear_env, conf.clear_env)
   term.auto_scroll = vim.F.if_nil(term.auto_scroll, conf.auto_scroll)
   term.env = vim.F.if_nil(term.env, conf.env)
@@ -272,6 +277,8 @@ function Terminal:set_mode(m)
     command = "startinsert"
   end
   if command then
+    -- BufEnter can run during a window switch. Recheck focus when Neovim is ready
+    -- to apply the mode, since another window may have become current meanwhile.
     vim.schedule(function()
       if self:is_focused() then vim.cmd(command) end
     end)
@@ -297,6 +304,7 @@ function Terminal:close()
   if not self:is_open() then return end
   local focused = self:is_focused()
   if self.on_close then self:on_close() end
+  -- A user hook can close the window or put a different buffer in it.
   if not self:is_open() then return end
   ui.close(self)
   if focused then
@@ -386,7 +394,7 @@ function Terminal:change_direction(direction)
   self.window = nil
 end
 
---- Handle when a terminal process exits
+---Capture the originating buffer when installing the job callback.
 ---@param term Terminal
 local function __handle_exit(term)
   local bufnr = term.bufnr
@@ -425,6 +433,8 @@ function Terminal:__spawn()
   if type(cmd) == "function" then cmd = cmd() end
   local command_sep = get_command_sep()
   local comment_sep = get_comment_sep()
+  -- termopen includes the command in the buffer name. A trailing shell comment
+  -- carries the registry ID so identify() and the global autocmds can recover it.
   cmd = table.concat({
     cmd,
     command_sep,
@@ -500,12 +510,14 @@ local function opener(size, term)
   end
 end
 
----Spawn terminal background job in a buffer without a window
+---Start a job in its terminal buffer. open() also uses this path after creating a window.
 function Terminal:spawn()
   self.dir = _get_dir(self.dir)
   self.exit_code = nil
   if not self.bufnr or not api.nvim_buf_is_valid(self.bufnr) then self.bufnr = ui.create_buf() end
   self.tabpage = self.tabpage or ui.scope_tabpage() or api.nvim_get_current_tabpage()
+  -- termopen raises TermOpen during this call. Register first so the handler
+  -- can find this object. nvim_buf_call also supports a buffer with no window.
   self:__add()
   if api.nvim_get_current_buf() ~= self.bufnr then
     api.nvim_buf_call(self.bufnr, function() self:__spawn() end)
@@ -539,7 +551,7 @@ function Terminal:open(size, direction)
     if config.autochdir and self.dir ~= cwd and self.exit_code == nil then self:change_dir(cwd) end
   end
   ui.hl_term(self)
-  -- NOTE: it is important that this function is called at this point. i.e. the buffer has been correctly assigned
+  -- on_open can now use the final window and buffer handles on both paths.
   if not self.hidden then ui.set_last_focus(self.id) end
   if self.on_open then self:on_open() end
 end
@@ -589,7 +601,7 @@ end
 
 ---Get a single terminal by id, unless it is hidden
 ---@param id number?
----@param include_hidden boolean? whether or nor to filter out hidden
+---@param include_hidden boolean? include custom terminals marked hidden
 ---@return Terminal?
 function M.get(id, include_hidden)
   local term = terminals[id]

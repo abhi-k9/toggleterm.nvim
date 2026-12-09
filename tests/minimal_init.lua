@@ -1,5 +1,7 @@
 local M = {}
 
+-- The parent test runner and each spec process load this file. Resolve the
+-- checkout relative to the file so both find the same runtime and dependencies.
 function M.root(root)
   local f = debug.getinfo(1, "S").source:sub(2)
   return vim.fn.fnamemodify(f, ":p:h:h") .. "/" .. (root or "")

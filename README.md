@@ -18,6 +18,12 @@
 
 <!-- panvimdoc-ignore-end -->
 
+<!-- panvimdoc-ignore-start -->
+
+New contributors can run a local checkout, trace a terminal from command to shell, and run the tests with the [developer guide](CONTRIBUTING.md).
+
+<!-- panvimdoc-ignore-end -->
+
 ## Requirements
 
 This fork requires Neovim 0.7 or newer.

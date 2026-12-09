@@ -1,8 +1,11 @@
+-- Shared adapters for editor APIs, selection marks, keymaps and Git paths.
+
 local M = {}
 
 local fn, api, opt = vim.fn, vim.api, vim.opt
 local levels = vim.log.levels
 
+-- Historical name for the Neovim 0.8 winbar version check.
 function M.is_nightly()
   local v = vim.version()
   return v.minor >= 8
@@ -18,7 +21,8 @@ function M.notify(msg, level)
 end
 
 ---@private
----Helper function to derive the current git directory path
+---Ask Git for the current file's worktree root. Special buffers use the editor's
+---working directory. A missing Git binary or a directory outside Git yields nil.
 ---@return string|nil
 function M.git_dir()
   if fn.executable("git") ~= 1 then return end
@@ -74,7 +78,8 @@ function M.get_line_selection(mode)
   -- accurate.
   vim.cmd("normal! ")
 
-  -- Get the start and the end of the selection
+  -- Keep the original 1-based marks for cursor restoration. The buffer read
+  -- uses a zero-based first row and an exclusive end row.
   local start_line, start_col = unpack(fn.getpos(start_char), 2, 3)
   local end_line, end_col = unpack(fn.getpos(end_char), 2, 3)
   local selected_lines = api.nvim_buf_get_lines(0, start_line - 1, end_line, false)
@@ -122,7 +127,7 @@ function M.get_visual_selection(res, motion)
 end
 
 --- Sets a local window option, like `:setlocal`
---- TODO: replace with double-indexing on `vim.wo` when neovim/neovim#20288 (hopefully) merges
+---Neovim 0.7 uses the older per-window setter. Keep both paths local to the target.
 ---@param win number
 ---@param option string
 ---@param value any

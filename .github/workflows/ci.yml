@@ -5,6 +5,8 @@ on:
 
 
 jobs:
+  # Exercise the minimum API with the standalone smoke test. Stable also runs
+  # the Plenary specs in child Neovim processes.
   tests:
     strategy:
       matrix:
@@ -39,6 +41,7 @@ jobs:
           token: ${{ github.token }}
           args: --check --config-path=stylua.toml lua/
 
+  # README.md is the source for the user help installed under doc/.
   docs:
     runs-on: ubuntu-latest
     if: ${{ github.ref == 'refs/heads/main' }}

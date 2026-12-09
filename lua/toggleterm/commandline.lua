@@ -1,3 +1,5 @@
+-- Ex argument parsing and tab completion for the commands registered in toggleterm.lua.
+
 local fn = vim.fn
 local u = require("toggleterm.utils")
 
@@ -61,8 +63,8 @@ function M.parse(args)
   return result
 end
 
--- Get a valid base path for a user provided path
--- and an optional search term
+---Split a partially typed path for completion. For ".github/wor", search
+---the ".github" directory for a child beginning with "wor".
 ---@param typed_path string
 ---@return string|nil, string|nil
 function M.get_path_parts(typed_path)
@@ -161,6 +163,8 @@ local toggle_term_options = {
   name = term_exec_options.name,
 }
 
+---Build a Neovim custom completion callback. Suggest unused keys, or pass the
+---value being typed to the matching option and prefix each result with its key.
 ---@param options table a dictionary of key to function
 ---@return fun(lead: string, command: string, _: number)
 local function complete(options)

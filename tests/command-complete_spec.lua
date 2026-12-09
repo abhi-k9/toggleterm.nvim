@@ -6,6 +6,7 @@ describe("command-complete", function()
     assert.is_equal("cmd=, dir=, direction=, name=, size=", table.concat(results, ", "))
   end)
 
+  -- Relative-path cases use the checkout itself as their completion fixture.
   describe("helpers", function()
     it("should validate relative paths", function()
       local cwd, no_search_term = command_complete.get_path_parts("")

@@ -3,6 +3,7 @@ local fmt = string.format
 describe("Commandline tests:", function()
   local parser = require("toggleterm.commandline")
   it("should return a table containg correct arguments", function()
+    -- Give % a real buffer name so this exercises Neovim's filename expansion.
     local file = vim.fn.tempname() .. ".txt"
     vim.cmd(fmt("e %s", file))
     local result = parser.parse("cmd='echo %' dir='/test dir/file.txt'")

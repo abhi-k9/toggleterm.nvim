@@ -1,3 +1,5 @@
+-- Runs directly on the oldest supported Neovim and stable, before installing
+-- test dependencies. cquit turns a failed Lua assertion into a failing CI step.
 local ok, err = pcall(function()
   vim.opt.runtimepath:prepend(vim.fn.getcwd())
   require("toggleterm").setup({ start_in_insert = false })

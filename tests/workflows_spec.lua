@@ -1,4 +1,4 @@
-_G.IS_TEST = true
+local reset_terminals = require("tests.helpers").reset_terminals
 
 local api, fn = vim.api, vim.fn
 local toggleterm = require("toggleterm")
@@ -20,7 +20,7 @@ describe("Terminal workflows", function()
   end)
 
   after_each(function()
-    terms.__reset()
+    reset_terminals()
     vim.cmd("silent! tabonly!")
     vim.cmd("silent! only!")
     vim.cmd("enew!")

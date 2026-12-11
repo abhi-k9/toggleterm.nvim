@@ -47,7 +47,7 @@ body:
       description: |
         examples:
           - **OS**: Ubuntu 20.04
-          - **neovim version**: 0.8.3
+          - **neovim version**: 0.13.0
           - **Shell**: bash
       value: |
         - OS:

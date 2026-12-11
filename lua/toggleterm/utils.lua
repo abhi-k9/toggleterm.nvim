@@ -5,12 +5,6 @@ local M = {}
 local fn, api, opt = vim.fn, vim.api, vim.opt
 local levels = vim.log.levels
 
--- Historical name for the Neovim 0.8 winbar version check.
-function M.is_nightly()
-  local v = vim.version()
-  return v.minor >= 8
-end
-
 ---@alias error_types 'error' | 'info' | 'warn'
 ---Inform a user about something
 ---@param msg string
@@ -127,16 +121,11 @@ function M.get_visual_selection(res, motion)
 end
 
 --- Sets a local window option, like `:setlocal`
----Neovim 0.7 uses the older per-window setter. Keep both paths local to the target.
 ---@param win number
 ---@param option string
 ---@param value any
 function M.wo_setlocal(win, option, value)
-  if fn.has("nvim-0.8") == 1 then
-    api.nvim_set_option_value(option, value, { scope = "local", win = win })
-  else
-    api.nvim_win_set_option(win, option, value)
-  end
+  api.nvim_set_option_value(option, value, { scope = "local", win = win })
 end
 
 return M

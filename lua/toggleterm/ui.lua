@@ -113,7 +113,6 @@ function M.set_winbar(term)
     not config.winbar.enabled
     or not term
     or term:is_float() -- TODO: make this configurable
-    or fn.exists("+winbar") ~= 1
     or not term.window
     or not api.nvim_win_is_valid(term.window)
   then
@@ -290,18 +289,16 @@ function M._get_float_config(term, opening)
   local width = math.ceil(math.min(vim.o.columns, math.max(80, vim.o.columns - 20)))
   local height = math.ceil(math.min(vim.o.lines, math.max(20, vim.o.lines - 10)))
 
-  width = vim.F.if_nil(M._resolve_size(opts.width, term), width)
-  height = vim.F.if_nil(M._resolve_size(opts.height, term), height)
+  width = M._resolve_size(opts.width, term) or width
+  height = M._resolve_size(opts.height, term) or height
 
   local row = math.ceil(vim.o.lines - height) * 0.5 - 1
   local col = math.ceil(vim.o.columns - width) * 0.5 - 1
 
-  row = vim.F.if_nil(M._resolve_size(opts.row, term), row)
-  col = vim.F.if_nil(M._resolve_size(opts.col, term), col)
+  row = M._resolve_size(opts.row, term) or row
+  col = M._resolve_size(opts.col, term) or col
 
-  local version = vim.version()
-
-  local float_config = {
+  return {
     row = row,
     col = col,
     relative = opts.relative or "editor",
@@ -309,13 +306,10 @@ function M._get_float_config(term, opening)
     width = width,
     height = height,
     border = opening and border or nil,
-    zindex = opts.zindex or nil,
+    zindex = opts.zindex,
+    title = term.display_name,
+    title_pos = term.display_name and opts.title_pos or nil,
   }
-  if version.major > 0 or version.minor >= 9 then
-    float_config.title_pos = term.display_name and opts.title_pos or nil
-    float_config.title = term.display_name
-  end
-  return float_config
 end
 
 --- @param size number

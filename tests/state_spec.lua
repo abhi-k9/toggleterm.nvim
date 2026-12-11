@@ -1,4 +1,4 @@
-_G.IS_TEST = true
+local reset_terminals = require("tests.helpers").reset_terminals
 
 local t = require("toggleterm.terminal")
 
@@ -15,7 +15,7 @@ describe("Terminal state - ", function()
     toggleterm.setup({ start_in_insert = true })
   end)
 
-  after_each(function() require("toggleterm.terminal").__reset() end)
+  after_each(reset_terminals)
 
   -- These pending cases describe mode persistence. A reliable test needs to
   -- observe the terminal mode transition before it switches windows again.

@@ -87,7 +87,7 @@ local terminals = {}
 --- @field bufnr? number Neovim buffer holding the terminal output
 --- @field window? number last window handle (use is_open() to check ownership)
 --- @field exit_code integer? exit status once the job finishes
---- @field job_id? number channel returned by termopen()
+--- @field job_id? number channel returned by jobstart()
 --- @field highlights table<string, table<string, string>>
 --- @field dir string the directory for the terminal
 --- @field name string the name of the terminal
@@ -149,7 +149,7 @@ end
 local function setup_buffer_mappings(bufnr)
   local mapping = config.open_mapping
   if mapping and config.terminal_mappings then
-    utils.key_map("t", mapping, "<Cmd>ToggleTerm<CR>", { buffer = bufnr, silent = true })
+    utils.key_map("t", mapping, "<Cmd>ToggleTerm<CR>", { buf = bufnr, silent = true })
   end
 end
 
@@ -224,16 +224,20 @@ function Terminal:new(term)
   term.display_name = term.display_name
   term.float_opts = vim.tbl_deep_extend("keep", term.float_opts or {}, conf.float_opts)
   -- Inherit only omitted options so a per-terminal false can override a true default.
-  term.clear_env = vim.F.if_nil(term.clear_env, conf.clear_env)
-  term.auto_scroll = vim.F.if_nil(term.auto_scroll, conf.auto_scroll)
-  term.env = vim.F.if_nil(term.env, conf.env)
-  term.hidden = vim.F.if_nil(term.hidden, false)
-  term.on_create = vim.F.if_nil(term.on_create, conf.on_create)
-  term.on_open = vim.F.if_nil(term.on_open, conf.on_open)
-  term.on_close = vim.F.if_nil(term.on_close, conf.on_close)
-  term.on_stdout = vim.F.if_nil(term.on_stdout, conf.on_stdout)
-  term.on_stderr = vim.F.if_nil(term.on_stderr, conf.on_stderr)
-  term.on_exit = vim.F.if_nil(term.on_exit, conf.on_exit)
+  for _, key in ipairs({
+    "clear_env",
+    "auto_scroll",
+    "env",
+    "on_create",
+    "on_open",
+    "on_close",
+    "on_stdout",
+    "on_stderr",
+    "on_exit",
+  }) do
+    if term[key] == nil then term[key] = conf[key] end
+  end
+  term.hidden = term.hidden or false
   term.__state = { mode = "?" }
   if term.close_on_exit == nil then term.close_on_exit = conf.close_on_exit end
   -- Registration happens at spawn time. Two unspawned objects can request the same ID.
@@ -433,7 +437,7 @@ function Terminal:__spawn()
   if type(cmd) == "function" then cmd = cmd() end
   local command_sep = get_command_sep()
   local comment_sep = get_comment_sep()
-  -- termopen includes the command in the buffer name. A trailing shell comment
+  -- A terminal job includes the command in the buffer name. A trailing shell comment
   -- carries the registry ID so identify() and the global autocmds can recover it.
   cmd = table.concat({
     cmd,
@@ -444,8 +448,8 @@ function Terminal:__spawn()
     self.id,
   })
   local dir = _get_dir(self.dir)
-  self.job_id = fn.termopen(cmd, {
-    detach = 1,
+  self.job_id = fn.jobstart(cmd, {
+    term = true,
     cwd = dir,
     on_exit = __handle_exit(self),
     on_stdout = self:__make_output_handler(self.on_stdout),
@@ -516,7 +520,7 @@ function Terminal:spawn()
   self.exit_code = nil
   if not self.bufnr or not api.nvim_buf_is_valid(self.bufnr) then self.bufnr = ui.create_buf() end
   self.tabpage = self.tabpage or ui.scope_tabpage() or api.nvim_get_current_tabpage()
-  -- termopen raises TermOpen during this call. Register first so the handler
+  -- Starting the job raises TermOpen during this call. Register first so the handler
   -- can find this object. nvim_buf_call also supports a buffer with no window.
   self:__add()
   if api.nvim_get_current_buf() ~= self.bufnr then
@@ -635,16 +639,6 @@ function M.get_all(include_hidden, tabpage)
   end
   table.sort(result, function(a, b) return a.id < b.id end)
   return result
-end
-
-if _G.IS_TEST then
-  function M.__reset()
-    for _, term in pairs(terminals) do
-      term:shutdown()
-    end
-  end
-
-  M.__next_id = M.next_id
 end
 
 M.Terminal = Terminal

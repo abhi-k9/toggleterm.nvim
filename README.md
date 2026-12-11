@@ -26,7 +26,7 @@ New contributors can run a local checkout, trace a terminal from command to shel
 
 ## Requirements
 
-This fork requires Neovim 0.7 or newer.
+This fork requires Neovim 0.12 or newer. CI runs the test suite on 0.12 and 0.13.
 
 ## Installation
 
@@ -129,9 +129,9 @@ list such as `open_mapping = { [[<C-\>]], [[<C-¥>]] }`.
 - **Floating windows.** Set `float_opts.border` to a Neovim border style or
   `"curved"`. The default is `"single"`. Set `width`, `height`, `row` and
   `col` to numbers or functions of the terminal. `winblend` controls
-  transparency and `zindex` controls stacking. On Neovim 0.9 and newer,
-  `title_pos` places a named terminal's title at `"left"`, `"center"` or `"right"`.
-- **Winbar.** On Neovim 0.8 and newer, use `winbar = { enabled = true }`
+  transparency and `zindex` controls stacking. Use
+  `title_pos` to place a named terminal's title at `"left"`, `"center"` or `"right"`.
+- **Winbar.** Use `winbar = { enabled = true }`
   to show terminal names above splits. Supply `winbar.name_formatter` as a
   function taking a terminal and returning the text to display.
 - **Callbacks.** `on_create(term)` runs after spawning the job. `on_open(term)`
@@ -379,7 +379,7 @@ when you switch windows. Install the mappings on ToggleTerm buffers with a
 vim.api.nvim_create_autocmd("FileType", {
   pattern = "toggleterm",
   callback = function(event)
-    local opts = { buffer = event.buf }
+    local opts = { buf = event.buf }
     vim.keymap.set("t", "<Esc>", [[<C-\><C-n>]], opts)
     for _, key in ipairs({ "h", "j", "k", "l" }) do
       vim.keymap.set("t", "<C-" .. key .. ">", "<Cmd>wincmd " .. key .. "<CR>", opts)
@@ -439,7 +439,7 @@ local lazygit = Terminal:new({
     border = "double",
   },
   on_open = function(term)
-    vim.keymap.set("n", "q", function() term:close() end, { buffer = term.bufnr })
+    vim.keymap.set("n", "q", function() term:close() end, { buf = term.bufnr })
   end,
 })
 

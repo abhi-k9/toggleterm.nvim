@@ -2,7 +2,7 @@
 
 ## Run the checkout
 
-Use Git and Neovim 0.7 or newer. Run the following from a shell to load this copy of the plugin in a clean editor session.
+Use Git and Neovim 0.12 or newer. Run the following from a shell to load this copy of the plugin in a clean editor session.
 
 ```sh
 git clone https://github.com/abhi-k9/toggleterm.nvim.git
@@ -15,7 +15,7 @@ Run `:1ToggleTerm` and type `echo hello` at the shell prompt. Press `Ctrl-\` the
 ## Follow one toggle through the code
 
 1. Start in [lua/toggleterm.lua](lua/toggleterm.lua). `setup()` registers commands, mappings and editor events. `:1ToggleTerm` calls `toggle_command()`, which parses the arguments and passes the count to `toggle()`. A positive count selects an ID. An unnumbered toggle saves or restores a group of windows.
-2. Follow `get_or_create_term()` into [terminal.lua](lua/toggleterm/terminal.lua). A `Terminal` holds the plugin ID, buffer number, window handle and job channel. Construction alone does not start a shell. On first open, `open()` calls the layout code, then `spawn()` registers the object before `termopen()` fires the `TermOpen` event.
+2. Follow `get_or_create_term()` into [terminal.lua](lua/toggleterm/terminal.lua). A `Terminal` holds the plugin ID, buffer number, window handle and job channel. Construction alone does not start a shell. On first open, `open()` calls the layout code, then `spawn()` registers the object before `jobstart()` with `term = true` fires the `TermOpen` event.
 3. Read `open_split()` and `term_has_open_win()` in [ui.lua](lua/toggleterm/ui.lua). Closing a split hides the running terminal. A later open attaches its buffer to a window again. A window can stay valid after the user puts another buffer in it, so callbacks check that it still displays the expected buffer.
 4. Compare `:1TermExec cmd="echo hello" open=0` in `exec()`. A new background terminal goes straight to `spawn()` and `write()`. Code that needs a real window belongs in the open path or the `on_open` hook.
 
@@ -34,13 +34,13 @@ To inspect a terminal in that session, run `:lua print(vim.inspect(require("togg
 
 ## Run the checks
 
-Run these commands from the repository root. The smoke test exercises opening, hiding, reopening and tab-local focus. It runs on both the minimum supported Neovim and stable in CI.
+Run these commands from the repository root. The smoke test exercises opening, hiding, reopening and tab-local focus. It runs on Neovim 0.12 and 0.13 in CI.
 
 ```sh
 nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
 ```
 
-For the full suite, use stable Neovim on Linux to match CI. On first run, the [test initialization file](tests/minimal_init.lua) uses Git to download Plenary into the ignored `.tests/` directory. Each spec runs in a child Neovim with the same initialization file.
+For the full suite, use Neovim 0.12 or 0.13 on Linux to match CI. On first run, the [test initialization file](tests/minimal_init.lua) uses Git to download Plenary into the ignored `.tests/` directory. Each spec runs in a child Neovim with the same initialization file.
 
 ```sh
 nvim --headless -u tests/minimal_init.lua \

@@ -2,13 +2,10 @@
 
 local colors = require("toggleterm.colors")
 local constants = require("toggleterm.constants")
-local utils = require("toggleterm.utils")
 
 local M = {}
 
 local fmt = string.format
-
-local function shade(color, factor) return colors.shade_color(color, factor) end
 
 --- @alias ToggleTermHighlights table<string, table<string, string>>
 
@@ -85,13 +82,12 @@ local config = {
 local function get_highlights(conf)
   local user = conf.highlights
   local defaults = {
-    NormalFloat = vim.F.if_nil(user.NormalFloat, { link = "Normal" }),
-    FloatBorder = vim.F.if_nil(user.FloatBorder, { link = "Normal" }),
+    NormalFloat = user.NormalFloat or { link = "Normal" },
+    FloatBorder = user.FloatBorder or { link = "Normal" },
     StatusLine = { gui = "NONE" },
     StatusLineNC = { cterm = "italic", gui = "NONE" },
   }
   local overrides = {}
-  local nightly = utils.is_nightly()
 
   local comment_fg = colors.get_hex("Comment", "fg")
   local dir_fg = colors.get_hex("Directory", "fg")
@@ -104,7 +100,7 @@ local function get_highlights(conf)
     local degree = is_bright and conf.shading_ratio or 1
     local amount = conf.shading_factor * degree
     local normal_bg = colors.get_hex("Normal", "bg")
-    local terminal_bg = conf.shade_terminals and shade(normal_bg, amount) or normal_bg
+    local terminal_bg = colors.shade_color(normal_bg, amount)
 
     overrides = {
       Normal = { guibg = terminal_bg },
@@ -112,17 +108,14 @@ local function get_highlights(conf)
       EndOfBuffer = { guibg = terminal_bg },
       StatusLine = { guibg = terminal_bg },
       StatusLineNC = { guibg = terminal_bg },
+      WinBar = { guibg = terminal_bg },
+      WinBarNC = { guibg = terminal_bg },
     }
-    -- Winbar highlights apply to Neovim 0.8 and later.
-    if nightly then
-      winbar_inactive_opts.guibg = terminal_bg
-      winbar_active_opts.guibg = terminal_bg
-      overrides.WinBarNC = { guibg = terminal_bg }
-      overrides.WinBar = { guibg = terminal_bg }
-    end
+    winbar_inactive_opts.guibg = terminal_bg
+    winbar_active_opts.guibg = terminal_bg
   end
 
-  if nightly and conf.winbar.enabled then
+  if conf.winbar.enabled then
     colors.set_hl("WinBarActive", winbar_active_opts)
     colors.set_hl("WinBarInactive", winbar_inactive_opts)
   end

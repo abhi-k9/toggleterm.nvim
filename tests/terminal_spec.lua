@@ -1,4 +1,4 @@
-_G.IS_TEST = true
+local reset_terminals = require("tests.helpers").reset_terminals
 
 local api = vim.api
 local fn = vim.fn
@@ -29,7 +29,7 @@ describe("ToggleTerm tests:", function()
   -- We must set hidden to use the plugin
   vim.o.hidden = true
 
-  after_each(function() require("toggleterm.terminal").__reset() end)
+  after_each(reset_terminals)
 
   describe("toggling terminals - ", function()
     it("new terminals are assigned incremental ids", function()

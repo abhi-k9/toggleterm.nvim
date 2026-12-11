@@ -1,7 +1,6 @@
 -- Translate colorscheme values and user highlight options into Neovim highlight groups.
 
 local api = vim.api
-local bit = require("bit")
 -----------------------------------------------------------
 -- Export
 -----------------------------------------------------------
@@ -55,12 +54,10 @@ end
 ---@param attr string attr name 'bg', 'fg'
 ---@return string
 function M.get_hex(name, attr)
-  local ok, hl = pcall(api.nvim_get_hl_by_name, name, true)
-  if not ok then return "NONE" end
-  hl.foreground = hl.foreground and "#" .. bit.tohex(hl.foreground, 6)
-  hl.background = hl.background and "#" .. bit.tohex(hl.background, 6)
-  attr = ({ bg = "background", fg = "foreground" })[attr] or attr
-  return hl[attr] or "NONE"
+  local hl = api.nvim_get_hl(0, { name = name, link = false, create = false })
+  local key = ({ foreground = "fg", background = "bg" })[attr] or attr
+  local color = hl[key]
+  return color and string.format("#%06x", color) or "NONE"
 end
 
 --- Check if background is bright

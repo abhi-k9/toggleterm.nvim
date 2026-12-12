@@ -1,43 +1,55 @@
-local reset_terminals = require("tests.helpers").reset_terminals
+-- A command running inside Plenary cannot wait for its own startinsert to
+-- take effect. Drive a child editor so it can actually change modes.
+describe("Terminal mode persistence", function()
+  local child
+  local function rpc(method, ...) return vim.rpcrequest(child, "nvim_" .. method, ...) end
 
-local t = require("toggleterm.terminal")
-
-local Terminal = t.Terminal
-
-describe("Terminal state - ", function()
-  local toggleterm
-  vim.o.hidden = true
-  vim.o.swapfile = false
+  local function wait_for(mode)
+    assert.is_true(
+      vim.wait(3000, function() return rpc("get_mode").mode == mode end, 10),
+      "expected mode " .. mode .. ", got " .. rpc("get_mode").mode
+    )
+  end
 
   before_each(function()
-    package.loaded["toggleterm"] = nil
-    toggleterm = require("toggleterm")
-    toggleterm.setup({ start_in_insert = true })
+    child = vim.fn.jobstart(
+      { vim.v.progpath, "--embed", "--headless", "-i", "NONE", "-u", "NONE" },
+      { rpc = true }
+    )
+    rpc(
+      "exec_lua",
+      [[
+      vim.opt.runtimepath:prepend(...)
+      require("toggleterm").setup({persist_mode=true,start_in_insert=true})
+      vim.cmd("1ToggleTerm")
+    ]],
+      { vim.fn.getcwd() }
+    )
+    wait_for("t")
   end)
 
-  after_each(reset_terminals)
-
-  -- These pending cases describe mode persistence. A reliable test needs to
-  -- observe the terminal mode transition before it switches windows again.
-  pending("should persist the terminal state when the window is closed", function()
-    vim.cmd("edit test.txt")
-    local term = Terminal:new():toggle()
-    assert.is_equal(vim.bo.buftype, "terminal")
-    vim.api.nvim_feedkeys("ils", "x", true)
-    assert.is.equal("ls", vim.api.nvim_get_current_line())
-    term:close()
-    assert.is_not_equal(vim.bo.buftype, "terminal")
-    assert.equal(t.mode.INSERT, term.__state.mode)
+  after_each(function()
+    vim.fn.jobstop(child)
+    vim.fn.jobwait({ child }, 3000)
   end)
 
-  pending("should restore the terminal state when the window is re-opened", function()
-    local term = Terminal:new():toggle()
-    term:close()
-    term:open()
-    assert.equal(term.__state.mode, t.mode.UNSUPPORTED)
-    term:set_mode(t.mode.INSERT)
-    vim.cmd("wincmd p")
-    vim.cmd("wincmd p")
-    assert.equal(term.__state.mode, t.mode.INSERT)
+  it("saves terminal input mode when hiding the window", function()
+    rpc("command", "1ToggleTerm")
+    wait_for("n")
+    assert.equals(
+      "i",
+      rpc("exec_lua", "return require('toggleterm.terminal').get(1).__state.mode", {})
+    )
+    rpc("command", "1ToggleTerm")
+    wait_for("t")
+  end)
+
+  it("restores terminal-normal mode even with start_in_insert enabled", function()
+    rpc("input", [[<C-\><C-N>]])
+    wait_for("nt")
+    rpc("command", "1ToggleTerm")
+    wait_for("n")
+    rpc("command", "1ToggleTerm")
+    wait_for("nt")
   end)
 end)

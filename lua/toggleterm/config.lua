@@ -9,6 +9,18 @@ local fmt = string.format
 
 --- @alias ToggleTermHighlights table<string, table<string, string>>
 
+---@alias TerminalDirection "horizontal"|"vertical"|"float"|"tab"
+---@alias ExitPolicy boolean|"on_success"
+---@alias OutputCallback fun(term:Terminal, job:number, data:string[], event:string)
+---@alias TerminalCallback fun(term:Terminal)
+---@class TerminalCallbacks
+---@field on_open? TerminalCallback
+---@field on_create? TerminalCallback
+---@field on_close? TerminalCallback
+---@field on_exit? fun(term:Terminal, job:number, status:integer, event:string)
+---@field on_stdout? OutputCallback
+---@field on_stderr? OutputCallback
+
 ---@class WinbarOpts
 ---@field name_formatter fun(term: Terminal):string
 ---@field enabled boolean
@@ -16,7 +28,7 @@ local fmt = string.format
 --- @class Responsiveness
 --- @field horizontal_breakpoint number
 
---- @class ToggleTermConfig
+--- @class ToggleTermConfig: TerminalCallbacks
 --- @field size number|fun(term: Terminal):number
 --- @field shade_filetypes string[]
 --- @field hide_numbers boolean
@@ -28,10 +40,10 @@ local fmt = string.format
 --- @field persist_size boolean
 --- @field persist_mode boolean
 --- @field scope "global"|"tab"
---- @field close_on_exit boolean|"on_success"
+--- @field close_on_exit ExitPolicy
 --- @field env? table<string, string> variables inherited by new terminals
 --- @field clear_env boolean
---- @field direction "horizontal"|"vertical"|"float"|"tab"
+--- @field direction TerminalDirection
 --- @field shading_factor number
 --- @field shading_ratio number
 --- @field shell string|fun():string
@@ -43,7 +55,8 @@ local fmt = string.format
 --- @field responsiveness Responsiveness
 
 ---@type ToggleTermConfig
-local config = {
+local defaults = {
+  highlights = {},
   size = 12,
   shade_filetypes = {},
   hide_numbers = true,
@@ -75,12 +88,46 @@ local config = {
   },
 }
 
+-- Never merge a new setup into derived colors or the last user's preferences.
+local config = vim.deepcopy(defaults)
+local raw_highlights = {}
+M.directions = { "float", "horizontal", "tab", "vertical" }
+
+function M.validate_size(key, value)
+  if type(value) ~= "number" or value <= 0 or value % 1 ~= 0 then
+    error("ToggleTerm: " .. key .. " must be a positive integer", 0)
+  end
+  return value
+end
+
+-- Shared by setup(), Terminal:new() and command entry points. Validate before
+-- creating windows, registering jobs or changing bindings.
+function M.validate(opts)
+  if opts.direction ~= nil and not vim.tbl_contains(M.directions, opts.direction) then
+    error("ToggleTerm: invalid direction " .. vim.inspect(opts.direction), 0)
+  end
+  if opts.scope ~= nil and opts.scope ~= "tab" and opts.scope ~= "global" then
+    error("ToggleTerm: scope must be global or tab", 0)
+  end
+  local policy = opts.close_on_exit
+  if policy ~= nil and type(policy) ~= "boolean" and policy ~= "on_success" then
+    error("ToggleTerm: close_on_exit must be true, false or 'on_success'", 0)
+  end
+  if opts.size ~= nil and type(opts.size) ~= "function" then M.validate_size("size", opts.size) end
+  if opts.float_opts then
+    for _, key in ipairs({ "height", "width" }) do
+      local value = opts.float_opts[key]
+      if value ~= nil and type(value) ~= "function" then M.validate_size(key, value) end
+    end
+  end
+end
+
 ---Float groups inherit Normal unless the user supplies attributes for them.
 ---Apply shading last so the terminal background stays consistent across groups.
 ---@param conf ToggleTermConfig
 ---@return ToggleTermHighlights
 local function get_highlights(conf)
-  local user = conf.highlights
+  local user = raw_highlights
   local defaults = {
     NormalFloat = user.NormalFloat or { link = "Normal" },
     FloatBorder = user.FloatBorder or { link = "Normal" },
@@ -120,7 +167,7 @@ local function get_highlights(conf)
     colors.set_hl("WinBarInactive", winbar_inactive_opts)
   end
 
-  return vim.tbl_deep_extend("force", defaults, conf.highlights, overrides)
+  return vim.tbl_deep_extend("force", defaults, user, overrides)
 end
 
 --- get the full user config or just a specified value
@@ -133,13 +180,17 @@ end
 
 function M.reset_highlights() config.highlights = get_highlights(config) end
 
----@param user_conf ToggleTermConfig
+---@param user_conf? table
 ---@return ToggleTermConfig
 function M.set(user_conf)
   user_conf = user_conf or {}
-  user_conf.highlights = user_conf.highlights or {}
-  config = vim.tbl_deep_extend("force", config, user_conf)
-  config.highlights = get_highlights(config)
+  vim.validate("options", user_conf, "table")
+  M.validate(user_conf)
+  local next_config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), vim.deepcopy(user_conf))
+  next_config.shell = user_conf.shell or vim.o.shell
+  raw_highlights = next_config.highlights
+  config = next_config
+  M.reset_highlights()
   return config
 end
 

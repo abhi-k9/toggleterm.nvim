@@ -115,10 +115,27 @@ in the checkout session. Leave the local `doc/tags` index out of commits.
 
 ## Release automation
 
-Only a push to `main` runs release-please after the other checks pass. Use
-Conventional Commit subjects such as `fix: restore editor focus`. Review
-the proposed version and changelog in the release PR before merging it.
-The release job requests write access to contents, issues and pull requests.
-GitHub must also allow Actions to create pull requests. Repositories with
-a separate release identity can set `WORKFLOW_ACCESS_TOKEN` to a token
-scoped to this repository with those permissions.
+Use Conventional Commit subjects such as `fix: restore editor focus`. Once the
+checks on a push to `main` pass, a read-only job previews release-please's
+proposed version and changelog in the Actions run summary. The configuration
+starts at the upstream 2.13.1 release commit. The manifest records that
+version because this fork has no corresponding GitHub release.
+
+GitHub can allow publishing tags while blocking automated PR creation.
+The default workflow respects that policy. To create or update a release
+PR under your own account, review the preview, authenticate the GitHub CLI
+and use a current Node.js installation to run the following from the checkout.
+
+```sh
+npx --yes release-please@17.12.0 release-pr \
+  --repo-url=abhi-k9/toggleterm.nvim --target-branch=main \
+  --token="$(gh auth token)"
+```
+
+For automatic PR creation, set the Actions variable `RELEASE_PR_ENABLED=true`
+only if the repository already permits the Actions token to create PRs.
+Alternatively, configure `WORKFLOW_ACCESS_TOKEN` for a release identity scoped
+to this repository with write access to contents, issues and pull requests.
+Either option enables automated PR updates. Only the release job requests
+write permissions. Review the release PR carefully before merging, since the
+next successful push to `main` publishes the merged release.

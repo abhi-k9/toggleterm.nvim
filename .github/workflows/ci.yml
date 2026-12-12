@@ -29,9 +29,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: rhysd/action-setup-vim@v1
+        if: runner.os != 'Windows'
         with:
           version: ${{ matrix.neovim }}
           neovim: true
+      # The Windows image has Expand-Archive but may lack the unzip command
+      # used by action-setup-vim. Verify the release ZIP before extracting it.
+      - name: Install Neovim on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          Invoke-WebRequest "https://github.com/neovim/neovim/releases/download/${{ matrix.neovim }}/nvim-win64.zip" -OutFile $zip
+          $digest = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($digest -ne '9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8') {
+            throw "Unexpected Neovim archive checksum"
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP 'nvim-win64\bin' | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Open and reopen terminals and verify tab ownership
         run: nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
       # Shell assertions in the full suite use POSIX commands and Linux paths.

@@ -93,10 +93,27 @@ jobs:
       - name: Check that the committed help is current
         run: git diff --exit-code -- doc/toggleterm.txt
 
-  # Only a trusted push to main may maintain the release PR and publish tags.
-  release:
+  # Preview the next version and notes even when repository policy prevents
+  # the Actions token from opening PRs. This job has read-only permissions.
+  release-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [docs, tests, stylua, luals]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Preview release PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npx --yes release-please@17.12.0 release-pr --dry-run \
+            --repo-url="$GITHUB_REPOSITORY" --target-branch=main \
+            --token="$GH_TOKEN" | tee "$RUNNER_TEMP/release-preview.txt"
+          cat "$RUNNER_TEMP/release-preview.txt" >> "$GITHUB_STEP_SUMMARY"
+
+  # Publishing a merged release and creating a new release PR are separate
+  # permissions. Keep publishing available when PR creation is restricted.
+  release:
+    needs: release-preview
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -105,5 +122,7 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@v5
         with:
-          release-type: simple
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-pull-request: ${{ !secrets.WORKFLOW_ACCESS_TOKEN && vars.RELEASE_PR_ENABLED != 'true' }}
           token: ${{ secrets.WORKFLOW_ACCESS_TOKEN || github.token }}

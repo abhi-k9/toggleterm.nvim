@@ -1,6 +1,6 @@
 # Changelog
 
-## Fork changes (unreleased)
+## Fork highlights
 
 - Require Neovim 0.12 or newer. See the [migration guide](README.md#moving-from-akinshotoggletermnvim).
 - Add tab-local scope, `TermFocus`, `TermNext`, `TermPrev`, background `TermExec`
@@ -15,7 +15,7 @@
   adopt jobs after tab closure and update float titles and winbars immediately.
 - Add a contributor guide, lifecycle tests, LuaLS checks and cross-platform CI.
 
-Earlier entries below describe upstream releases.
+Entries through 2.13.1 describe upstream releases.
 
 ## [2.13.1](https://github.com/akinsho/toggleterm.nvim/compare/v2.13.0...v2.13.1) (2024-12-27)
 

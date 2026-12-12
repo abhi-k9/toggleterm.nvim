@@ -98,6 +98,9 @@ jobs:
   release-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [docs, tests, stylua, luals]
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     steps:
       - name: Preview release PR
@@ -108,11 +111,13 @@ jobs:
           npx --yes release-please@17.12.0 release-pr --dry-run \
             --repo-url="$GITHUB_REPOSITORY" --target-branch=main \
             --token="$GH_TOKEN" | tee "$RUNNER_TEMP/release-preview.txt"
-          cat "$RUNNER_TEMP/release-preview.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Release preview" >> "$GITHUB_STEP_SUMMARY"
+          sed -n '/^Would open/,$p' "$RUNNER_TEMP/release-preview.txt" >> "$GITHUB_STEP_SUMMARY"
 
   # Publishing a merged release and creating a new release PR are separate
   # permissions. Keep publishing available when PR creation is restricted.
   release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: release-preview
     runs-on: ubuntu-latest
     permissions:
@@ -124,5 +129,5 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-          skip-github-pull-request: ${{ !secrets.WORKFLOW_ACCESS_TOKEN && vars.RELEASE_PR_ENABLED != 'true' }}
+          skip-github-pull-request: ${{ secrets.WORKFLOW_ACCESS_TOKEN == '' && vars.RELEASE_PR_ENABLED != 'true' }}
           token: ${{ secrets.WORKFLOW_ACCESS_TOKEN || github.token }}

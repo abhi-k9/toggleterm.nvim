@@ -1,5 +1,22 @@
 # Changelog
 
+## Fork changes (unreleased)
+
+- Require Neovim 0.12 or newer. See the [migration guide](README.md#moving-from-akinshotoggletermnvim).
+- Add tab-local scope, `TermFocus`, `TermNext`, `TermPrev`, background `TermExec`
+  and an options table for Lua callers.
+- Retain failed jobs with `close_on_exit = "on_success"`. Inspect output or use
+  `TermRestart` to replace a completed job. Unnumbered sends skip finished jobs.
+- Reject invalid directories and layouts before execution. Roll back failed
+  startup, isolate delayed callbacks and preserve editor windows and unsaved buffers.
+- Honor Ex ranges, UTF-8 and block selections. Send batches with one write,
+  cache command completion and reduce repeated window and highlight work.
+- Refresh plugin mappings and appearance on setup. Restore split focus,
+  adopt jobs after tab closure and update float titles and winbars immediately.
+- Add a contributor guide, lifecycle tests, LuaLS checks and cross-platform CI.
+
+Earlier entries below describe upstream releases.
+
 ## [2.13.1](https://github.com/akinsho/toggleterm.nvim/compare/v2.13.0...v2.13.1) (2024-12-27)
 
 

@@ -15,9 +15,36 @@ Run `:1ToggleTerm` and type `echo hello` at the shell prompt. Press `Ctrl-\` the
 ## Follow one toggle through the code
 
 1. Start in [lua/toggleterm.lua](lua/toggleterm.lua). `setup()` registers commands, mappings and editor events. `:1ToggleTerm` calls `toggle_command()`, which parses the arguments and passes the count to `toggle()`. A positive count selects an ID. An unnumbered toggle saves or restores a group of windows.
-2. Follow `get_or_create_term()` into [terminal.lua](lua/toggleterm/terminal.lua). A `Terminal` holds the plugin ID, buffer number, window handle and job channel. Construction alone does not start a shell. On first open, `open()` calls the layout code, then `spawn()` registers the object before `jobstart()` with `term = true` fires the `TermOpen` event.
-3. Read `open_split()` and `term_has_open_win()` in [ui.lua](lua/toggleterm/ui.lua). Closing a split hides the running terminal. A later open attaches its buffer to a window again. A window can stay valid after the user puts another buffer in it, so callbacks check that it still displays the expected buffer.
-4. Compare `:1TermExec cmd="echo hello" open=0` in `exec()`. A new background terminal goes straight to `spawn()` and `write()`. Code that needs a real window belongs in the open path or the `on_open` hook.
+2. Follow `get_or_create_term()` into [terminal.lua](lua/toggleterm/terminal.lua). Construction only prepares a Lua object. `open()` and `spawn()` share a startup path. Only `open()` creates a window with [ui.lua](lua/toggleterm/ui.lua).
+3. Read `start()` in [job.lua](lua/toggleterm/job.lua). It registers the ID before `jobstart()` fires `TermOpen`. Neovim puts the marked command in the buffer name, which lets `identify()` match it to a terminal. A startup error releases resources created for that attempt.
+4. Compare `:1TermExec cmd="echo hello" open=0`. A background job has a buffer and channel. Code that needs a window belongs in the open path or the `on_open` hook.
+
+## Terminal lifecycle
+
+```text
+Terminal:new()                 Lua object, suggested ID
+    |
+    +-- spawn() ------------> running, hidden <---- close() ----+
+    |                              |                            |
+    |                              +------- open() -----------> |
+    +-- open() ----------------------------------------> running, visible
+
+Either running state
+    +-- process exits, policy keeps output --> retained buffer
+    |                                           |   |
+    |                              restart() <--+   +-- wipe --> ID free
+    |                                  |
+    |                                  +--> fresh job with same visibility
+    +-- process exits, policy closes ---------> buffer wiped, ID free
+    +-- shutdown() ---------------------------> buffer wiped, ID free
+```
+
+The plugin ID, channel `job_id`, `bufnr` and `window` have different lifetimes.
+An ID can be reused, and a window can start displaying an unrelated buffer.
+Check `term:is_open()` before touching a window. Job callbacks capture the
+original channel and buffer. Check both before changing exit state and again
+after a user hook that may replace the process. `BufWipeout` removes only
+the registration for the matching object.
 
 To inspect a terminal in that session, run `:lua print(vim.inspect(require("toggleterm.terminal").get(1)))`. Compare `job_id`, `bufnr` and `window` before and after hiding and reopening it. IDs are shared across tabs. With `scope = "tab"`, the owning tab determines which terminals appear in navigation and which view an unnumbered toggle restores.
 
@@ -26,33 +53,72 @@ To inspect a terminal in that session, run `:lua print(vim.inspect(require("togg
 | Change | Start here | Check it with |
 | --- | --- | --- |
 | Ex arguments and completion | [commandline.lua](lua/toggleterm/commandline.lua) parses values and provides completion callbacks. [toggleterm.lua](lua/toggleterm.lua) validates and dispatches them. | [Parser tests](tests/commandline_spec.lua) and [completion tests](tests/command-complete_spec.lua) |
-| Shell startup, output, exit and focus | [terminal.lua](lua/toggleterm/terminal.lua) owns the job and its callbacks. [ui.lua](lua/toggleterm/ui.lua) handles placement and view history. | [Terminal tests](tests/terminal_spec.lua) and [workflow tests](tests/workflows_spec.lua) |
+| Shell startup, output, exit and restart | [terminal.lua](lua/toggleterm/terminal.lua) coordinates the object and its window. [job.lua](lua/toggleterm/job.lua) owns shell commands, callbacks and channel writes. | [Reliability tests](tests/reliability_spec.lua) and [workflow tests](tests/workflows_spec.lua) |
+| IDs, tab ownership and focus | [registry.lua](lua/toggleterm/registry.lua) tracks jobs and scoped history. [ui.lua](lua/toggleterm/ui.lua) handles placement and restores views. | [Terminal tests](tests/terminal_spec.lua) and [mode tests](tests/state_spec.lua) |
 | Configuration and appearance | [config.lua](lua/toggleterm/config.lua) merges options and builds highlight groups. [colors.lua](lua/toggleterm/colors.lua) translates them for Neovim. [constants.lua](lua/toggleterm/constants.lua) supplies shared names and shading defaults. | Layout and highlight cases in [terminal_spec.lua](tests/terminal_spec.lua) |
 | Sending selections, Git directories, window-local options | [utils.lua](lua/toggleterm/utils.lua) adapts Neovim APIs. Trace its callers for the command or terminal behavior you are changing. | [Workflow tests](tests/workflows_spec.lua) or the clean editor session above |
 
-[Lazy module proxies](lua/toggleterm/lazy.lua) let the terminal and UI modules call each other after initialization. When following one in an editor, look for the module path passed to `lazy.require()`.
+To avoid a loading cycle, UI code uses the registry for lookups and calls
+methods on the terminal objects it receives. The registry has no dependency
+on the UI. Public lookup functions are also available from `toggleterm.terminal`.
 
 ## Run the checks
 
-Run these commands from the repository root. The smoke test exercises opening, hiding, reopening and tab-local focus. It runs on Neovim 0.12 and 0.13 in CI.
+Run these commands from the repository root. The smoke test exercises opening, hiding, reopening and tab-local focus. CI runs it on Linux, macOS and Windows.
 
 ```sh
 nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
 ```
 
-For the full suite, use Neovim 0.12 or 0.13 on Linux to match CI. On first run, the [test initialization file](tests/minimal_init.lua) uses Git to download Plenary into the ignored `.tests/` directory. Each spec runs in a child Neovim with the same initialization file.
+For the full suite, use Neovim 0.12, 0.13 or nightly on Linux to match CI. On first run, the [test initialization file](tests/minimal_init.lua) uses Git to fetch a pinned Plenary commit into the ignored `.tests/` directory. Each spec runs in a child Neovim with the same initialization file.
 
 ```sh
 nvim --headless -u tests/minimal_init.lua \
   -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua', sequential = true}"
 ```
 
-To run just the workflow cases on Linux, replace `tests/` after `PlenaryBustedDirectory` with `tests/workflows_spec.lua`. For asynchronous job tests, wait for an observable result such as output, an exit callback or a buffer being wiped. Plenary reports cases marked `pending` separately from passing assertions.
+To run just the workflow cases on Linux, replace `tests/` after `PlenaryBustedDirectory` with `tests/workflows_spec.lua`. For asynchronous job tests, wait for an observable result such as output, an exit callback or a buffer being wiped. For input-mode tests use the embedded editor in `tests/state_spec.lua`. It can process `startinsert` while the parent waits for the actual mode.
 
 Check runtime formatting with the same StyLua version as CI (2.3.1).
 
 ```sh
-stylua --check --config-path=stylua.toml lua/
+stylua --check --config-path=stylua.toml lua/ tests/
 ```
 
-For user-facing behavior changes, update the [README](README.md). The [CI workflow](.github/workflows/ci.yml) generates Neovim help from it on `main`.
+For user-facing behavior changes, update the [README](README.md).
+
+## Static analysis and generated help
+
+CI uses LuaLS 3.19.2. Run it from the repository root after changing the runtime.
+The settings in `.luarc.json` declare LuaJIT and Neovim's `vim` global.
+
+```sh
+lua-language-server --check=lua --checklevel=Warning \
+  --configpath="$PWD/.luarc.json" --logpath="$PWD/.tests/luals"
+```
+
+Generate `doc/toggleterm.txt` with Pandoc 3.11 and the same panvimdoc revision
+as the [CI workflow](.github/workflows/ci.yml). Run the clone and checkout
+once. Run the generator after every README change and commit both files.
+
+```sh
+git clone https://github.com/kdheepak/panvimdoc.git .tests/panvimdoc
+git -C .tests/panvimdoc checkout 3ff7d8a4c9f0e09719ae3f2d2831f9f3e964680c
+LUA_PATH=".tests/panvimdoc/?.lua;;" bash .tests/panvimdoc/panvimdoc.sh \
+  --project-name toggleterm --input-file README.md \
+  --vim-version 'Neovim >= 0.12.0' --treesitter true \
+  --demojify true --toc true --no-date true
+```
+
+To try the generated help, run `:helptags doc` and `:help :TermRestart`
+in the checkout session. Leave the local `doc/tags` index out of commits.
+
+## Release automation
+
+Only a push to `main` runs release-please after the other checks pass. Use
+Conventional Commit subjects such as `fix: restore editor focus`. Review
+the proposed version and changelog in the release PR before merging it.
+The release job requests write access to contents, issues and pull requests.
+GitHub must also allow Actions to create pull requests. Repositories with
+a separate release identity can set `WORKFLOW_ACCESS_TOKEN` to a token
+scoped to this repository with those permissions.

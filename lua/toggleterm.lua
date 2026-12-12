@@ -1,23 +1,17 @@
 -- Public Lua entry points and Ex commands. This module chooses which terminal to
--- act on. terminal.lua owns its job and ui.lua manages the windows.
+-- act on. job.lua manages the process and ui.lua manages the windows.
 
 if vim.fn.has("nvim-0.12") == 0 then error("toggleterm.nvim requires Neovim 0.12 or newer") end
 
 local api = vim.api
 local fn = vim.fn
 
-local lazy = require("toggleterm.lazy")
----@module "toggleterm.utils"
-local utils = lazy.require("toggleterm.utils")
----@module "toggleterm.constants"
+local utils = require("toggleterm.utils")
 local constants = require("toggleterm.constants")
----@module "toggleterm.config"
-local config = lazy.require("toggleterm.config")
----@module "toggleterm.ui"
-local ui = lazy.require("toggleterm.ui")
----@module "toggleterm.commandline"
-local commandline = lazy.require("toggleterm.commandline")
-
+local config = require("toggleterm.config")
+local ui = require("toggleterm.ui")
+local commandline = require("toggleterm.commandline")
+local job = require("toggleterm.job")
 local terms = require("toggleterm.terminal")
 
 local AUGROUP = "ToggleTermCommands"
@@ -39,28 +33,9 @@ local function apply_colors()
 end
 
 local function setup_global_mappings()
-  local mapping = config.open_mapping
-  -- Preserve the distinction between no count (the saved view) and an explicit ID.
-  if mapping then
-    utils.key_map("n", mapping, '<Cmd>execute v:count . "ToggleTerm"<CR>', {
-      desc = "Toggle Terminal",
-      silent = true,
-    })
-    if config.insert_mappings then
-      utils.key_map("i", mapping, "<Esc><Cmd>ToggleTerm<CR>", {
-        desc = "Toggle Terminal",
-        silent = true,
-      })
-    end
-  end
-end
-
-local function open_or_focus(term, size, direction)
-  if term:is_open() then
-    term:focus()
-  else
-    term:open(size, direction)
-  end
+  -- No count restores the saved view. A count targets a specific ID.
+  utils.map_toggle("n", config.open_mapping, '<Cmd>execute v:count . "ToggleTerm"<CR>')
+  utils.map_toggle("i", config.insert_mappings and config.open_mapping, "<Esc><Cmd>ToggleTerm<CR>")
 end
 
 -- An unnumbered toggle remembers the visible group and its focused terminal.
@@ -75,7 +50,7 @@ local function smart_toggle(size, dir, direction, name)
     if not ui.open_terminal_view(size, direction) then
       local term_id = terms.get_toggled_id()
       local term = terms.get_or_create_term(term_id, dir, direction, name)
-      open_or_focus(term, size, direction)
+      term:open(size, direction)
     end
   else
     ui.close_and_save_terminal_view(windows)
@@ -93,7 +68,12 @@ local function toggle_nth_term(num, size, dir, direction, name)
   term:toggle(size, direction)
   -- Save the terminal in view if it was last closed terminal.
   local tab = ui.scope_tabpage()
-  if (not tab or term.tabpage == tab) and not ui.find_open_windows() then
+  if
+    not term.hidden
+    and not term:is_open()
+    and (not tab or term.tabpage == tab)
+    and not ui.find_open_windows()
+  then
     ui.save_terminal_view({ term.id }, term.id)
   end
 end
@@ -115,6 +95,10 @@ end
 local function handle_term_enter()
   local _, term = terms.identify()
   if term then
+    -- A manual :buffer command can move a terminal out of its old window.
+    if not term:is_open() and term.bufnr == api.nvim_get_current_buf() then
+      term.window = api.nvim_get_current_win()
+    end
     if not term.hidden then ui.set_last_focus(term.id) end
     -- Other plugins can reset the filetype while the buffer is hidden.
     if vim.bo[term.bufnr].filetype ~= constants.FILETYPE then term:__set_ft_options() end
@@ -140,7 +124,7 @@ end
 -- existing job using its buffer metadata when Neovim raises TermOpen.
 local function on_term_open()
   local id, term = terms.identify()
-  if not term then
+  if id and not term then
     local buf = api.nvim_get_current_buf()
     terms.Terminal
       :new({
@@ -148,149 +132,107 @@ local function on_term_open()
         tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
         bufnr = buf,
         window = api.nvim_get_current_win(),
-        highlights = config.highlights,
         job_id = vim.b[buf].terminal_job_id,
         direction = ui.guess_direction(),
       })
       :__resurrect()
   end
-  ui.set_winbar(term)
+end
+
+---@class ExecOptions
+---@field id? integer terminal ID, defaults to the lowest running ID in scope
+---@field size? integer split width or height
+---@field dir? string directory for a new job
+---@field direction? TerminalDirection
+---@field name? string
+---@field go_back? boolean return to the calling window after sending
+---@field open? boolean false sends without changing the layout
+
+local function validate_options(opts)
+  config.validate(opts)
+  if opts.id ~= nil and opts.id ~= 0 then config.validate_size("id", opts.id) end
+  vim.validate("size", opts.size, "number", true)
+  vim.validate("dir", opts.dir, "string", true)
+  vim.validate("name", opts.name, "string", true)
+  vim.validate("go_back", opts.go_back, "boolean", true)
+  vim.validate("open", opts.open, "boolean", true)
 end
 
 function M.exec_command(args, count)
-  vim.validate("args", args, "string")
-  if not args:match("cmd") then
-    return utils.notify(
-      "TermExec requires a cmd specified using the syntax cmd='ls -l' e.g. TermExec cmd='ls -l'",
-      "error"
-    )
-  end
-  local parsed = require("toggleterm.commandline").parse(args)
-  M.exec(
-    parsed.cmd,
-    count,
-    parsed.size,
-    parsed.dir,
-    parsed.direction,
-    parsed.name,
-    parsed.go_back,
-    parsed.open
-  )
+  local opts = commandline.parse(args)
+  if not opts.cmd then error("TermExec requires cmd='command'", 0) end
+  opts.id = count
+  M.exec(opts.cmd, opts)
 end
 
---- @param cmd string
---- @param num number?
---- @param size number?
---- @param dir string?
---- @param direction string?
---- @param name string?
---- @param go_back boolean? whether or not to return to original window
---- @param open boolean? whether or not to open terminal window
+---Send one command or a batch of lines. The legacy positional signature
+---continues to accept id, size, dir, direction, name, go_back and open.
+---@param cmd string|string[]
+---@param num? integer|ExecOptions
 function M.exec(cmd, num, size, dir, direction, name, go_back, open)
-  vim.validate("cmd", cmd, "string")
-  vim.validate("num", num, "number", true)
-  vim.validate("size", size, "number", true)
-  vim.validate("dir", dir, "string", true)
-  vim.validate("direction", direction, "string", true)
-  vim.validate("name", name, "string", true)
-  vim.validate("go_back", go_back, "boolean", true)
-  vim.validate("open", open, "boolean", true)
-  num = (num and num >= 1) and num or terms.get_toggled_id()
-  open = open == nil or open
-  local term = terms.get_or_create_term(num, dir, direction, name)
-  if not open then
-    -- A background command needs only the job channel. Opening its window
-    -- would move focus and invoke the window callbacks.
-    if not term.bufnr or not api.nvim_buf_is_valid(term.bufnr) then term:spawn() end
+  vim.validate("cmd", cmd, { "string", "table" })
+  if type(cmd) == "table" then
+    if not vim.islist(cmd) then error("ToggleTerm: expected a list of lines", 0) end
+    for _, line in ipairs(cmd) do
+      vim.validate("line", line, "string")
+    end
+    if #cmd == 0 then return end
+  end
+  local opts = type(num) == "table" and num
+    or {
+      id = num,
+      size = size,
+      dir = dir,
+      direction = direction,
+      name = name,
+      go_back = go_back,
+      open = open,
+    }
+  validate_options(opts)
+  local id = opts.id and opts.id > 0 and opts.id or terms.get_toggled_id(nil, true)
+  local term = terms.get_or_create_term(id, opts.dir, opts.direction, opts.name)
+  if term.exit_code ~= nil then job.assert_running(term) end
+  if opts.open == false then
+    term:spawn()
     term:write(cmd)
     return
   end
-  if not term:is_open() then term:open(size, direction) end
-  -- going back from floating window closes it
-  if term:is_float() then go_back = false end
-  if go_back == nil then go_back = true end
-  term:send(cmd, go_back)
+  local origin = api.nvim_get_current_win()
+  if not term:is_open() then term:open(opts.size, opts.direction) end
+  -- Leaving a float closes it. For splits, wincmd p might select a sibling
+  -- terminal visited internally while constructing the layout.
+  term:send(cmd, opts.go_back ~= false and not term:is_float(), origin)
 end
 
---- @param selection_type string
---- @param trim_spaces boolean
---- @param cmd_data table<string, any>
+---@param selection_type "single_line"|"visual_lines"|"visual_selection"|"line"|"char"|"block"
+---@param trim_spaces? boolean
+---@param cmd_data? table
 function M.send_lines_to_terminal(selection_type, trim_spaces, cmd_data)
-  local id = tonumber(cmd_data.args)
-  if not id then
-    if config.scope == "tab" then
-      id = terms.get_toggled_id()
-    else
-      id = 1
-    end
-  end
-  trim_spaces = trim_spaces == nil or trim_spaces
-
-  vim.validate("selection_type", selection_type, "string", true)
+  cmd_data = cmd_data or {}
   vim.validate("trim_spaces", trim_spaces, "boolean", true)
-  vim.validate("terminal_id", id, "number", true)
-
-  local current_window = api.nvim_get_current_win() -- save current window
-
-  local lines = {}
-  -- Beginning of the selection: line number, column number
-  local start_line, start_col
-  if selection_type == "single_line" then
-    start_line, start_col = unpack(api.nvim_win_get_cursor(0))
-    -- nvim_win_get_cursor uses 0-based indexing for columns, while we use 1-based indexing
-    start_col = start_col + 1
-    table.insert(lines, fn.getline(start_line))
-  else
-    local res = nil
-    if string.match(selection_type, "visual") then
-      -- This calls vim.fn.getpos, which uses 1-based indexing for columns
-      res = utils.get_line_selection("visual")
-    else
-      -- This calls vim.fn.getpos, which uses 1-based indexing for columns
-      res = utils.get_line_selection("motion")
-    end
-    start_line, start_col = unpack(res.start_pos)
-    -- char, line and block are used for motion/operatorfunc. 'block' is ignored
-    if selection_type == "visual_lines" or selection_type == "line" then
-      lines = res.selected_lines
-    elseif selection_type == "visual_selection" or selection_type == "char" then
-      lines = utils.get_visual_selection(res, true)
+  local id = tonumber(cmd_data.args)
+  if not id and cmd_data.args and cmd_data.args ~= "" then error("Expected a terminal ID", 0) end
+  -- Preserve the traditional global destination unless it belongs to a
+  -- hidden terminal or retained output. Tab scope chooses its own live job.
+  if not id and config.scope == "global" and not terms.get(1, true) then id = 1 end
+  local origin = api.nvim_get_current_win()
+  local lines = utils.get_selection(selection_type, cmd_data)
+  if #lines == 0 then return end
+  if trim_spaces ~= false then
+    for i, line in ipairs(lines) do
+      lines[i] = vim.trim(line)
     end
   end
-
-  if not lines or not next(lines) then return end
-
-  if not trim_spaces then
-    M.exec(table.concat(lines, "\n"), id)
-  else
-    for _, line in ipairs(lines) do
-      local l = trim_spaces and line:gsub("^%s+", ""):gsub("%s+$", "") or line
-      M.exec(l, id)
-    end
-  end
-
-  -- Jump back with the cursor where we were at the beginning of the selection
-  api.nvim_set_current_win(current_window)
-  -- nvim_win_set_cursor() uses 0-based indexing for columns, while we use 1-based indexing
-  api.nvim_win_set_cursor(current_window, { start_line, start_col - 1 })
+  -- Keep one channel write and the target shell's own newline convention.
+  M.exec(lines, id)
+  if api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end
 end
 
-function M.new_command(args)
-  local parsed = commandline.parse(args)
-  vim.validate("size", parsed.size, "number", true)
-  vim.validate("dir", parsed.dir, "string", true)
-  vim.validate("direction", parsed.direction, "string", true)
-  vim.validate("name", parsed.name, "string", true)
-  M.new(parsed.size, parsed.dir, parsed.direction, parsed.name)
-end
+function M.new_command(args) M.toggle_command(args, terms.next_id()) end
 
 function M.toggle_command(args, count)
-  local parsed = commandline.parse(args)
-  vim.validate("size", parsed.size, "number", true)
-  vim.validate("dir", parsed.dir, "string", true)
-  vim.validate("direction", parsed.direction, "string", true)
-  vim.validate("name", parsed.name, "string", true)
-  M.toggle(count, parsed.size, parsed.dir, parsed.direction, parsed.name)
+  local opts = commandline.parse(args)
+  M.toggle(count, opts.size, opts.dir, opts.direction, opts.name)
 end
 
 -- The winbar format in ui.winbar refers to this callback by its global Lua name.
@@ -307,9 +249,7 @@ end
 --- @param dir string?
 --- @param direction string?
 --- @param name string?
-function M.new(size, dir, direction, name)
-  toggle_nth_term(terms.next_id(), size, dir, direction, name)
-end
+function M.new(size, dir, direction, name) M.toggle(terms.next_id(), size, dir, direction, name) end
 
 ---A positive count toggles one terminal by ID, creating it if necessary.
 ---With no count (or zero from a mapping), toggle the saved group of windows.
@@ -319,6 +259,8 @@ end
 --- @param direction string?
 --- @param name string?
 function M.toggle(count, size, dir, direction, name)
+  validate_options({ id = count, size = size, dir = dir, direction = direction, name = name })
+  if dir and (not count or count == 0) then dir = job.resolve_dir(dir) end
   if count and count >= 1 then
     toggle_nth_term(count, size, dir, direction, name)
   else
@@ -336,19 +278,20 @@ function M.toggle_all()
       break
     end
   end
+  local previous
   for _, term in ipairs(terminals) do
     if any_open then
       term:close()
     else
-      term:open()
+      term:open(nil, nil, previous)
+      previous = term
     end
   end
 end
 
----@param _ ToggleTermConfig
-local function setup_autocommands(_)
+local function setup_autocommands()
   api.nvim_create_augroup(AUGROUP, { clear = true })
-  -- terminal.__spawn appends the ID using the shell's comment syntax. These
+  -- job.start appends the ID using the shell's comment syntax. These
   -- patterns match the resulting buffer names for POSIX shells and cmd.exe.
   local toggleterm_pattern = { "term://*#toggleterm#*", "term://*::toggleterm::*" }
 
@@ -371,11 +314,20 @@ local function setup_autocommands(_)
     callback = on_term_open,
   })
 
+  -- One subscription covers floats opened after a direction change, too.
+  api.nvim_create_autocmd("VimResized", {
+    group = AUGROUP,
+    callback = function()
+      for _, term in ipairs(terms.get_all(true)) do
+        if term:is_float() and term:is_open() then ui.update_float(term) end
+      end
+    end,
+  })
   api.nvim_create_autocmd("ColorScheme", {
     group = AUGROUP,
     callback = function()
       config.reset_highlights()
-      for _, term in pairs(terms.get_all()) do
+      for _, term in ipairs(terms.get_all(true)) do
         if term:is_open() then api.nvim_win_call(term.window, function() ui.hl_term(term) end) end
       end
     end,
@@ -408,7 +360,10 @@ end
 
 ---@param name string
 ---@param term Terminal
-local function set_term_name(name, term) term.display_name = name end
+local function set_term_name(name, term)
+  term.display_name = name
+  if term:is_float() and term:is_open() then ui.update_float(term) end
+end
 
 local function request_term_name(term)
   vim.ui.input({ prompt = "Please set a name for the terminal" }, function(name)
@@ -426,7 +381,20 @@ function M.focus(id)
     if not term or term.hidden then term = terms.get(terms.get_toggled_id()) end
     id = nil
   end
-  open_or_focus(term or terms.get_or_create_term(id))
+  term = term or terms.get_or_create_term(id)
+  term:open()
+end
+
+---Restart a retained terminal by ID or use the last listed terminal in scope.
+function M.restart(id)
+  local term
+  if id and id > 0 then
+    term = terms.get(id, true)
+  else
+    term = terms.get(terms.get_focused_id(), true) or terms.get_last_focused()
+  end
+  if not term then error("ToggleTerm: no terminal to restart", 0) end
+  return term:restart()
 end
 
 local function cycle(step, include_hidden)
@@ -434,9 +402,9 @@ local function cycle(step, include_hidden)
   if #items == 0 then return end
   local current = terms.get_focused_id() or ui.get_last_focus()
   for i, term in ipairs(items) do
-    if term.id == current then return open_or_focus(items[(i - 1 + step) % #items + 1]) end
+    if term.id == current then return items[(i - 1 + step) % #items + 1]:open() end
   end
-  open_or_focus(items[step == 1 and 1 or #items])
+  items[step == 1 and 1 or #items]:open()
 end
 
 ---Focus the next terminal by ID, wrapping at the end of the scoped list.
@@ -456,13 +424,14 @@ local function select_terminal(opts)
   }, function(_, idx)
     local term = terminals[idx]
     if not term then return end
-    open_or_focus(term)
+    term:open()
   end)
 end
 
 local function setup_commands()
   local command = api.nvim_create_user_command
   command("TermSelect", select_terminal, { bang = true })
+  command("TermRestart", function(opts) M.restart(opts.count) end, { count = true })
   command("TermFocus", function(opts) M.focus(opts.count) end, { count = true })
   command("TermNext", function(opts) M.next(opts.bang) end, { bang = true })
   command("TermPrev", function(opts) M.prev(opts.bang) end, { bang = true })
@@ -485,7 +454,7 @@ local function setup_commands()
     { count = true, complete = commandline.toggle_term_complete, nargs = "*" }
   )
 
-  command("ToggleTermToggleAll", function(opts) M.toggle_all(opts.bang) end, { bang = true })
+  command("ToggleTermToggleAll", function() M.toggle_all() end, { bang = true })
 
   command(
     "ToggleTermSendVisualLines",
@@ -526,10 +495,13 @@ end
 
 ---Enable the plugin in this Neovim instance. Commands read the merged config at use time.
 function M.setup(user_prefs)
-  local conf = config.set(user_prefs)
+  config.set(user_prefs)
   setup_global_mappings()
-  setup_autocommands(conf)
+  setup_autocommands()
   setup_commands()
+  for _, term in ipairs(terms.get_all(true)) do
+    term:refresh()
+  end
 end
 
 return M

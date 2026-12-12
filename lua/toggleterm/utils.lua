@@ -2,13 +2,13 @@
 
 local M = {}
 
-local fn, api, opt = vim.fn, vim.api, vim.opt
+local fn, api = vim.fn, vim.api
 local levels = vim.log.levels
 
 ---@alias error_types 'error' | 'info' | 'warn'
 ---Inform a user about something
 ---@param msg string
----@param level error_types
+---@param level? error_types
 function M.notify(msg, level)
   level = levels[(level or "info"):upper()]
   vim.schedule(function() vim.notify(msg, level, { title = "Toggleterm" }) end)
@@ -25,99 +25,48 @@ function M.git_dir()
   if vim.v.shell_error == 0 then return output[1] end
 end
 
----@param str string|nil
----@return boolean
-function M.str_is_empty(str) return str == nil or str == "" end
+-- Every mapping we install has a stable description and RHS. A user's
+-- replacement survives a later setup() that disables or moves the binding.
+function M.map_toggle(mode, keys, rhs, buf)
+  local desc = "ToggleTerm: toggle terminal"
+  local maps = buf and api.nvim_buf_get_keymap(buf, mode) or api.nvim_get_keymap(mode)
+  for _, map in ipairs(maps) do
+    if map.desc == desc and map.rhs == rhs then vim.keymap.del(mode, map.lhs, { buffer = buf }) end
+  end
+  for _, key in ipairs(type(keys) == "table" and keys or { keys }) do
+    if key then vim.keymap.set(mode, key, rhs, { buffer = buf, desc = desc, silent = true }) end
+  end
+end
 
----@param tbl table
----@return table
-function M.tbl_filter_empty(tbl)
-  return vim.tbl_filter(
-    ---@param str string|nil
-    function(str) return not M.str_is_empty(str) end,
-    tbl
+local motion_types = { char = "v", line = "V", block = "\022" }
+
+---Read a visual selection, operator motion or explicit Ex range. Neovim
+---interprets the byte positions, display cells and exclusive end correctly.
+---@param kind string
+---@param args table user command arguments including optional line1/line2
+---@return string[]
+function M.get_selection(kind, args)
+  if kind == "single_line" then return { api.nvim_get_current_line() } end
+  local visual = kind == "visual_lines" or kind == "visual_selection"
+  if not visual and not motion_types[kind] then error("Unknown selection type " .. kind) end
+  -- A Lua mapping may still be in visual mode. Commit its marks first.
+  if visual and fn.mode():match("^[vV\022]") then vim.cmd("normal! \027") end
+  local first = fn.getpos(visual and "'<" or "'[")
+  local last = fn.getpos(visual and "'>" or "']")
+  if visual and (args.range or 0) > 0 then
+    -- Ex passes only line numbers. Use columns only for matching visual marks.
+    if kind == "visual_lines" or first[2] ~= args.line1 or last[2] ~= args.line2 then
+      return api.nvim_buf_get_lines(0, args.line1 - 1, args.line2, false)
+    end
+  end
+  if first[2] == 0 or last[2] == 0 then return {} end
+  local mode = motion_types[kind] or (kind == "visual_lines" and "V" or fn.visualmode())
+  if mode == "" then mode = "v" end
+  return fn.getregion(
+    first,
+    last,
+    { type = mode, exclusive = visual and vim.o.selection == "exclusive" }
   )
-end
-
---- Concats a table ignoring empty entries
----@param tbl table
----@param sep string
-function M.concat_without_empty(tbl, sep) return table.concat(M.tbl_filter_empty(tbl), sep) end
-
--- Key mapping function
----@param mod string | string[]
----@param lhs string | string[]
----@param rhs string | function
----@param opts table?
-function M.key_map(mod, lhs, rhs, opts)
-  if type(lhs) == "string" then
-    vim.keymap.set(mod, lhs, rhs, opts)
-  elseif type(lhs) == "table" then
-    for _, key in pairs(lhs) do
-      vim.keymap.set(mod, key, rhs, opts)
-    end
-  end
-end
-
----@param mode "visual" | "motion"
----@return table
-function M.get_line_selection(mode)
-  local start_char, end_char = unpack(({
-    visual = { "'<", "'>" },
-    motion = { "'[", "']" },
-  })[mode])
-  -- '< marks are only updated when one leaves visual mode.
-  -- When calling lua functions directly from a mapping, need to
-  -- explicitly exit visual with the escape key to ensure those marks are
-  -- accurate.
-  vim.cmd("normal! ")
-
-  -- Keep the original 1-based marks for cursor restoration. The buffer read
-  -- uses a zero-based first row and an exclusive end row.
-  local start_line, start_col = unpack(fn.getpos(start_char), 2, 3)
-  local end_line, end_col = unpack(fn.getpos(end_char), 2, 3)
-  local selected_lines = api.nvim_buf_get_lines(0, start_line - 1, end_line, false)
-  return {
-    start_pos = { start_line, start_col },
-    end_pos = { end_line, end_col },
-    selected_lines = selected_lines,
-  }
-end
-
-function M.get_visual_selection(res, motion)
-  motion = motion or false
-  local mode = fn.visualmode()
-  if motion then mode = "v" end
-
-  -- line-visual
-  -- return lines encompassed by the selection; already in res object
-  if mode == "V" then return res.selected_lines end
-
-  if mode == "v" then
-    -- regular-visual
-    -- return the buffer text encompassed by the selection
-    local start_line, start_col = unpack(res.start_pos)
-    local end_line, end_col = unpack(res.end_pos)
-    -- exclude the last char in text if "selection" is set to "exclusive"
-    if opt.selection:get() == "exclusive" then end_col = end_col - 1 end
-    return api.nvim_buf_get_text(0, start_line - 1, start_col - 1, end_line - 1, end_col, {})
-  end
-
-  -- block-visual
-  -- return the lines encompassed by the selection, each truncated by the start and end columns
-  if mode == "\x16" then
-    local _, start_col = unpack(res.start_pos)
-    local _, end_col = unpack(res.end_pos)
-    -- exclude the last col of the block if "selection" is set to "exclusive"
-    if opt.selection:get() == "exclusive" then end_col = end_col - 1 end
-    -- exchange start and end columns for proper substring indexing if needed
-    -- e.g. instead of str:sub(10, 5), do str:sub(5, 10)
-    if start_col > end_col then
-      start_col, end_col = end_col, start_col
-    end
-    -- iterate over lines, truncating each one
-    return vim.tbl_map(function(line) return line:sub(start_col, end_col) end, res.selected_lines)
-  end
 end
 
 --- Sets a local window option, like `:setlocal`

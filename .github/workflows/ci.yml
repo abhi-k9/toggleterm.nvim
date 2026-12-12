@@ -1,81 +1,109 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
 
+permissions:
+  contents: read
 
 jobs:
   tests:
     strategy:
+      fail-fast: false
       matrix:
         neovim: [v0.12.0, v0.13.0]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+        os: [ubuntu-latest]
+        include:
+          - os: macos-latest
+            neovim: v0.13.0
+          - os: windows-latest
+            neovim: v0.13.0
+          - os: ubuntu-latest
+            neovim: nightly
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: rhysd/action-setup-vim@v1
+        if: runner.os != 'Windows'
         with:
           version: ${{ matrix.neovim }}
           neovim: true
-      - name: Open and reopen a terminal
+      # The Windows image has Expand-Archive but may lack the unzip command
+      # used by action-setup-vim. Verify the release ZIP before extracting it.
+      - name: Install Neovim on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          Invoke-WebRequest "https://github.com/neovim/neovim/releases/download/${{ matrix.neovim }}/nvim-win64.zip" -OutFile $zip
+          $digest = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($digest -ne '9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8') {
+            throw "Unexpected Neovim archive checksum"
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP 'nvim-win64\bin' | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Open and reopen terminals and verify tab ownership
         run: nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
-      - name: Run Tests
+      # Shell assertions in the full suite use POSIX commands and Linux paths.
+      - name: Run Plenary integration tests
+        if: runner.os == 'Linux'
         run: |
           nvim --version
-          nvim --headless -u tests/minimal_init.lua -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua', sequential = true}"
+          nvim --headless -i NONE -u tests/minimal_init.lua -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua', sequential = true}"
 
   stylua:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: JohnnyMorganz/stylua-action@v4
+      - uses: actions/checkout@v7
+      - uses: JohnnyMorganz/stylua-action@v5
         with:
           version: v2.3.1
           token: ${{ github.token }}
-          args: --check --config-path=stylua.toml lua/
+          args: --check --config-path=stylua.toml lua/ tests/
 
-  # README.md is the source for the user help installed under doc/.
+  luals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check runtime types with LuaLS
+        run: |
+          mkdir "$RUNNER_TEMP/luals"
+          curl -fsSL --retry 3 https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-x64.tar.gz -o "$RUNNER_TEMP/luals.tar.gz"
+          echo "93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947  $RUNNER_TEMP/luals.tar.gz" | sha256sum --check
+          tar xzf "$RUNNER_TEMP/luals.tar.gz" -C "$RUNNER_TEMP/luals"
+          "$RUNNER_TEMP/luals/bin/lua-language-server" --check=lua --checklevel=Warning --configpath="$GITHUB_WORKSPACE/.luarc.json" --logpath="$RUNNER_TEMP/log"
+
   docs:
     runs-on: ubuntu-latest
-    if: ${{ github.ref == 'refs/heads/main' }}
     steps:
-      - uses: actions/checkout@v3
-      - name: panvimdoc
-        uses: kdheepak/panvimdoc@main
+      - uses: actions/checkout@v7
+      - name: Generate help from README.md
+        uses: kdheepak/panvimdoc@3ff7d8a4c9f0e09719ae3f2d2831f9f3e964680c
         with:
           vimdoc: toggleterm
           version: "Neovim >= 0.12.0"
           demojify: true
           treesitter: true
-      - name: Push changes
-        uses: stefanzweifel/git-auto-commit-action@v4
-        with:
-          token: ${{ secrets.WORKFLOW_ACCESS_TOKEN }}
-          commit_message: "chore(build): auto-generate vimdoc"
-          commit_user_name: "github-actions[bot]"
-          commit_user_email: "github-actions[bot]@users.noreply.github.com"
-          commit_author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
+          nodate: true
+      - name: Check that the committed help is current
+        run: git diff --exit-code -- doc/toggleterm.txt
 
+  # Only a trusted push to main may maintain the release PR and publish tags.
   release:
-    name: release
-    if: ${{ github.ref == 'refs/heads/main' }}
-    needs:
-      - docs
-      - tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [docs, tests, stylua, luals]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     steps:
-      - uses: google-github-actions/release-please-action@v3
-        id: release
+      - uses: googleapis/release-please-action@v5
         with:
           release-type: simple
-          package-name: toggleterm.nvim
-      - uses: actions/checkout@v3
-      - name: tag stable versions
-        if: ${{ steps.release.outputs.release_created }}
-        run: |
-          git config user.name github-actions[bot]
-          git config user.email github-actions[bot]@users.noreply.github.com
-          git remote add gh-token "https://${{ secrets.GITHUB_TOKEN }}@github.com/google-github-actions/release-please-action.git"
+          token: ${{ secrets.WORKFLOW_ACCESS_TOKEN || github.token }}

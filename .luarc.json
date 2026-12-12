@@ -1,11 +1,5 @@
 {
-    "$schema": "https://raw.githubusercontent.com/sumneko/vscode-lua/master/setting/schema.json",
-    "Lua.diagnostics.disable": [
-        "redundant-parameter",
-        "return-type-mismatch",
-        "assign-type-mismatch",
-        "cast-local-type",
-        "missing-parameter"
-    ],
-    "Lua.workspace.checkThirdParty": false
+  "runtime.version": "LuaJIT",
+  "diagnostics.globals": ["vim"],
+  "workspace.checkThirdParty": false
 }

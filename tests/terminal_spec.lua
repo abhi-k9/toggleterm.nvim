@@ -100,18 +100,15 @@ describe("ToggleTerm tests:", function()
       assert.equal(#terminals, 1)
     end)
 
-    -- FIXME: this test does not work despite the functionality seeming to work
-    -- the idea here is that if a custom terminal with hidden = true is created
-    -- then it shouldn't be toggled open or closed if the general toggleterm command
-    -- is run so I expect to still see that it's window is open
-    pending("should not toggle a terminal if hidden", function()
+    it("leaves hidden terminals alone during an unnumbered toggle", function()
       local term = Terminal:new({ cmd = "bash", hidden = true }):toggle()
       assert.is_true(term_has_windows(term))
-      toggleterm.toggle(1)
+      toggleterm.toggle()
       assert.is_true(term_has_windows(term))
+      assert.equals(1, #get_all())
     end)
 
-    it("should not toggle a terminal if not hidden", function()
+    it("toggles a listed terminal by ID", function()
       local term = Terminal:new():toggle()
       assert.is_true(term_has_windows(term))
       toggleterm.toggle(1)
@@ -123,21 +120,17 @@ describe("ToggleTerm tests:", function()
       assert.truthy(vim.b.term_title:match("ls"))
     end)
 
-    -- FIXME: Fix flaky test
-    pending("should spawn in the background", function()
+    it("should spawn in the background", function()
       local stdout = {}
       local has_spawned = function() return table.concat(stdout, ""):match("SPAWNED") ~= nil end
       Terminal:new({
         cmd = [[echo SPAWNED]],
         on_stdout = function(_, _, lines) vim.list_extend(stdout, lines) end,
       }):spawn()
-      -- Wait some time if job is not ready
-      vim.wait(1500, has_spawned)
-      assert.is_true(has_spawned())
+      assert.is_true(vim.wait(3000, has_spawned))
     end)
 
-    -- FIXME: Fix flaky test
-    pending("should pass environmental variables", function()
+    it("should pass environmental variables", function()
       local stdout = {}
       local expected = "TESTVAR = 0123456789"
       local find_end = function() return table.concat(stdout, ""):match(expected) end
@@ -146,8 +139,7 @@ describe("ToggleTerm tests:", function()
         env = { TESTVAR = "0123456789" },
         on_stdout = function(_, _, lines) vim.list_extend(stdout, lines) end,
       }):toggle()
-      -- Wait some time if job is not ready
-      vim.wait(500, find_end)
+      assert.is_true(vim.wait(3000, find_end))
       assert.are.equal(expected, table.concat(stdout, " "):match("TESTVAR = %S+"))
     end)
 
@@ -246,15 +238,6 @@ describe("ToggleTerm tests:", function()
       assert.is_true(ui.term_has_open_win(test1))
       assert.is_true(ui.term_has_open_win(test2))
     end)
-
-    -- FIXME: broken in CI
-    -- it("should close on exit", function()
-    --   local term = Terminal:new():toggle()
-    --   assert.is_true(ui.term_has_open_win(term))
-    --   term:send("exit")
-    --   vim.wait(1000, function() end)
-    --   assert.is_false(ui.term_has_open_win(term))
-    -- end)
   end)
 
   describe("terminal buffers options - ", function()
@@ -307,7 +290,7 @@ describe("ToggleTerm tests:", function()
       spy.on(test1, "send")
       toggleterm.exec('echo "hello world"', 1)
       assert.spy(test1.send).was_called()
-      assert.spy(test1.send).was_called_with(_, 'echo "hello world"', true)
+      assert.spy(test1.send).was_called_with(_, 'echo "hello world"', true, test1.window)
       assert.is_true(vim.tbl_contains(api.nvim_list_wins(), test1.window))
     end)
 
@@ -327,7 +310,7 @@ describe("ToggleTerm tests:", function()
       spy.on(test1, "send")
       toggleterm.exec('echo "hello world"', 1)
       assert.spy(test1.send).was_called()
-      assert.spy(test1.send).was_called_with(_, 'echo "hello world"', true)
+      assert.spy(test1.send).was_called_with(_, 'echo "hello world"', true, test1.window)
       assert.is_true(vim.tbl_contains(api.nvim_list_wins(), test1.window))
     end)
 
@@ -338,7 +321,9 @@ describe("ToggleTerm tests:", function()
       vim.cmd("wincmd w")
       spy.on(test1, "send")
       toggleterm.exec_command("cmd='echo %'", 1)
-      assert.spy(test1.send).was_called_with(test1, fmt("echo %s", file), true)
+      assert
+        .spy(test1.send)
+        .was_called_with(test1, fmt("echo %s", file), true, api.nvim_get_current_win())
     end)
 
     it("should handle nested quotes in cmd args", function()
@@ -348,7 +333,9 @@ describe("ToggleTerm tests:", function()
       vim.cmd("wincmd w")
       spy.on(test1, "send")
       toggleterm.exec_command("cmd='g++ -std=c++17 % -o run'", 1)
-      assert.spy(test1.send).was_called_with(test1, fmt("g++ -std=c++17 %s -o run", file), true)
+      assert
+        .spy(test1.send)
+        .was_called_with(test1, fmt("g++ -std=c++17 %s -o run", file), true, api.nvim_get_current_win())
     end)
   end)
 
@@ -393,7 +380,11 @@ describe("ToggleTerm tests:", function()
     it("opens and reopens a split from a focused popup", function()
       local editor = api.nvim_get_current_win()
       local popup = api.nvim_open_win(api.nvim_create_buf(false, true), true, {
-        relative = "editor", row = 1, col = 1, width = 10, height = 3,
+        relative = "editor",
+        row = 1,
+        col = 1,
+        width = 10,
+        height = 3,
       })
       local term = Terminal:new({ direction = "horizontal" })
       term:toggle(nil, "horizontal")
@@ -449,7 +440,7 @@ describe("ToggleTerm tests:", function()
       })
       local config = require("toggleterm.config").get("highlights")
       assert.equal(config.Normal.guibg, "Red")
-      assert.truthy(config.StatusLine.guibg)
+      assert.is_nil(config.StatusLine.guibg)
     end)
 
     it("should prefer shading over a users highlights if they opt to shade terminals", function()
@@ -466,14 +457,13 @@ describe("ToggleTerm tests:", function()
       assert.truthy(config.StatusLine.guibg)
     end)
 
-    -- FIXME the height is passed in correctly but is returned as 15
-    -- which seems to be an nvim quirk not the code
     it("should open with user configuration if set", function()
       local term = Terminal:new({ direction = "float" }):toggle()
       local _, wins = term_has_windows(term)
       ---@type table
       local config = api.nvim_win_get_config(wins[1].window)
       assert.equal(config.width, 20)
+      assert.equal(config.height, 10)
     end)
 
     it("should use a user's selected highlights", function()

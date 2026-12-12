@@ -3,7 +3,10 @@ describe("command-complete", function()
   it("should return the default options", function()
     local results = command_complete.term_exec_complete("", "TermExec ", 9)
 
-    assert.is_equal("cmd=, dir=, direction=, name=, size=", table.concat(results, ", "))
+    assert.is_equal(
+      "cmd=, dir=, direction=, go_back=, name=, open=, size=",
+      table.concat(results, ", ")
+    )
   end)
 
   -- Relative-path cases use the checkout itself as their completion fixture.
@@ -23,6 +26,41 @@ describe("command-complete", function()
       local path_without_slash, _ = command_complete.get_path_parts(".github")
       assert.is_equal(".github", path_without_slash)
     end)
+  end)
+
+  it("offers flags, project roots and literal prefixes", function()
+    local function complete(lead)
+      return command_complete.term_exec_complete(lead, "TermExec " .. lead, 0)
+    end
+    assert.same({ "open=0", "open=1" }, complete("open="))
+    assert.same({ "go_back=1" }, complete("go_back=1"))
+    assert.same({ "direction=vertical" }, complete("direction=v"))
+    assert.same({}, complete("direction=["))
+    assert.same({}, complete("dir=./["))
+    assert.same({ "dir=lua" }, complete("dir=lu"))
+    assert.same({ "dir=git_dir" }, complete("dir=git_"))
+    assert.is_true(vim.tbl_contains(complete("dir=/"), "dir=/tmp"))
+  end)
+
+  it("caches executable names, deduplicates and invalidates after a PATH change", function()
+    local path = vim.env.PATH
+    local temp = vim.fn.tempname()
+    vim.fn.mkdir(temp, "p")
+    vim.fn.writefile({ "#!/bin/sh" }, temp .. "/example")
+    vim.fn.setfperm(temp .. "/example", "rwx------")
+    vim.fn.writefile({ "text" }, temp .. "/excluded")
+    local complete = command_complete.term_exec_complete
+    local ok, err = pcall(function()
+      vim.env.PATH = temp .. ":" .. temp
+      assert.same({ "cmd=example" }, complete("cmd=ex", "TermExec cmd=ex", 0))
+      vim.fn.delete(temp .. "/example")
+      assert.same({ "cmd=example" }, complete("cmd=exa", "TermExec cmd=exa", 0))
+      vim.env.PATH = temp
+      assert.same({}, complete("cmd=exa", "TermExec cmd=exa", 0))
+    end)
+    vim.env.PATH = path
+    vim.fn.delete(temp, "rf")
+    assert(ok, err)
   end)
 
   describe("cmd=", function()
@@ -77,7 +115,7 @@ describe("command-complete", function()
       )
     end)
 
-    it("should return partiall typed directions", function()
+    it("should return partially typed directions", function()
       local results =
         command_complete.term_exec_complete("direction=ver", "TermExec direction=ver", 22)
 

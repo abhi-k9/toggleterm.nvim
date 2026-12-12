@@ -7,20 +7,21 @@ function M.root(root)
   return vim.fn.fnamemodify(f, ":p:h:h") .. "/" .. (root or "")
 end
 
----@param plugin string
-function M.load(plugin)
-  local name = plugin:match(".*/(.*)")
-  local package_root = M.root(".tests/site/pack/deps/start/")
-  if not vim.uv.fs_stat(package_root .. name) then
-    print("Installing " .. plugin)
-    vim.fn.mkdir(package_root, "p")
-    vim.fn.system({
-      "git",
-      "clone",
-      "--depth=1",
-      "https://github.com/" .. plugin .. ".git",
-      package_root .. "/" .. name,
-    })
+-- Fetch exactly the tested revision. A failed clone should fail the suite
+-- immediately instead of producing a confusing "PlenaryBustedDirectory" error.
+local function load_plenary()
+  local revision = "74b06c6c75e4eeb3108ec01852001636d85a932b"
+  local path = M.root(".tests/site/pack/deps/start/plenary.nvim")
+  vim.fn.mkdir(path, "p")
+  local function git(...)
+    local output = vim.fn.system({ "git", "-C", path, ... })
+    assert(vim.v.shell_error == 0, output)
+    return vim.trim(output)
+  end
+  if not vim.uv.fs_stat(path .. "/.git") then git("init", "-q") end
+  if vim.fn.systemlist({ "git", "-C", path, "rev-parse", "HEAD" })[1] ~= revision then
+    git("fetch", "--depth=1", "https://github.com/nvim-lua/plenary.nvim.git", revision)
+    git("checkout", "--detach", revision)
   end
 end
 
@@ -28,7 +29,7 @@ function M.setup()
   vim.cmd([[set runtimepath=$VIMRUNTIME]])
   vim.opt.runtimepath:append(M.root())
   vim.opt.packpath = { M.root(".tests/site"), vim.env.VIMRUNTIME }
-  M.load("nvim-lua/plenary.nvim")
+  load_plenary()
   vim.env.XDG_CONFIG_HOME = M.root(".tests/config")
   vim.env.XDG_DATA_HOME = M.root(".tests/data")
   vim.env.XDG_STATE_HOME = M.root(".tests/state")

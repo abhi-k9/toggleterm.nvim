@@ -6,8 +6,8 @@ local constants = require("toggleterm.constants")
 local registry = require("toggleterm.registry")
 local utils = require("toggleterm.utils")
 local M = {}
--- A terminal can outlive many jobs. Track its last input channel without
--- retaining discarded objects or adding mutable state to callback arguments.
+-- Track only writes in this event-loop turn. Neovim can safely wipe
+-- older PTYs without an additional stop request.
 ---@type table<Terminal, number>
 local input_jobs = setmetatable({}, { __mode = "k" })
 local windows = fn.has("win32") == 1
@@ -223,9 +223,9 @@ end
 -- as chansend(). Stop first and poll the channel before removing its buffer.
 -- Only jobs that received programmatic input need this extra round trip.
 function M.before_wipe(term)
-  -- ConPTY already handles the wipe. Stopping a live cmd.exe and then
-  -- wiping it in the same turn can terminate the embedded Windows editor.
-  if windows or not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
+  -- ConPTY can crash the editor if a running shell receives a redundant
+  -- stop request after Neovim already processed its input.
+  if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
   local id = stop(term)
   if not id then return end
   fn.jobwait({ id }, 0)
@@ -268,7 +268,13 @@ function M.write(term, cmd)
     if #cmd == 0 then return end
     cmd = table.concat(cmd, term.newline_chr)
   end
-  if not windows then input_jobs[term] = term.job_id end
+  local id = term.job_id
+  if input_jobs[term] ~= id then
+    input_jobs[term] = id
+    vim.schedule(function()
+      if input_jobs[term] == id then input_jobs[term] = nil end
+    end)
+  end
   fn.chansend(term.job_id, cmd .. term.newline_chr)
 end
 

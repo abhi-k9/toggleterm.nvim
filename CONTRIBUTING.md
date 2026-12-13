@@ -91,7 +91,8 @@ before the event loop can drain the input. Keep the write and shutdown
 adjacent to exercise Neovim 0.13's pending-write behavior. A second case
 uses a real background shell, waits for its output and verifies that a
 separate PTY survives shutdown. On Windows this must leave the embedded
-editor running too. Keep the Unix stop-and-poll workaround off ConPTY.
+editor running too. Keep the stop-and-poll workaround limited to writes
+in the current event-loop turn.
 
 The lifecycle driver launches real PTYs, tests rapid hide/reopen and
 restart cycles, verifies the final output and checks ownership at shutdown.

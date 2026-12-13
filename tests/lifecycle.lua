@@ -61,6 +61,11 @@ end
 local function visible_text(term)
   return table.concat(api.nvim_buf_get_lines(term.bufnr, 0, -1, false), "\n")
 end
+-- Forward checkpoints to the parent editor on Windows. The last line
+-- distinguishes a ConPTY crash or timeout from a Lua assertion failure.
+local function checkpoint(stage)
+  if vim.g.lifecycle_attached then vim.rpcnotify(1, "nvim_exec_lua", "print(...)", { stage }) end
+end
 local tested = {}
 local function test()
   local editor = api.nvim_get_current_win()
@@ -146,6 +151,7 @@ local function test()
     direction = "float",
     shell = fn.has("win32") == 1 and "cmd.exe" or "/bin/sh",
   })
+  checkpoint("starting background shell")
   local old_cwd = fn.getcwd()
   vim.cmd.lcd(fn.fnameescape(tmp))
   vim.cmd(
@@ -174,10 +180,12 @@ local function test()
     assert(shell.job_id == channel and api.nvim_get_current_win() == editor)
   end
   assert(fn.jobwait({ channel }, 0)[1] == -1)
+  checkpoint("closing interactive shell")
   shell:shutdown()
   assert(fn.jobwait({ channel }, 5000)[1] ~= -1)
   assert(not terms.get(37) and not api.nvim_buf_is_valid(shell.bufnr))
   assert(fn.jobwait({ outside }, 0)[1] == -1)
+  checkpoint("closing independent PTY")
   fn.jobstop(outside)
   assert(fn.jobwait({ outside }, 5000)[1] ~= -1)
   if api.nvim_buf_is_valid(other) then api.nvim_buf_delete(other, { force = true }) end
@@ -188,6 +196,7 @@ local function test()
   wait_for(function() return fn.filereadable(tmp .. "/helper") == 1 end, "helper failed")
   -- Do not wait for a prompt or yield after writing. A PTY wipe with
   -- pending input can stall Neovim 0.13 even when the buffer was never shown.
+  checkpoint("closing PTYs with pending input")
   for cycle = 1, 4 do
     local pending = Terminal:new({ cmd = worker(tmp .. "/pending" .. cycle) })
     pending:spawn()
@@ -198,6 +207,7 @@ local function test()
     assert(not api.nvim_buf_is_valid(buf) and not terms.get(pending.id, true))
     assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1, "helper stopped with another PTY")
   end
+  checkpoint("restarting helper jobs")
   local marker = tmp .. "/child"
   local stream = {}
   local term = Terminal:new({

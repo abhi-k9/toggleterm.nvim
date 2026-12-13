@@ -44,6 +44,12 @@ local Terminal = terms.Terminal
 local tmp = fn.tempname() .. " project"
 fn.mkdir(tmp, "p")
 local function wait_for(predicate, reason) assert(vim.wait(10000, predicate, 10), reason) end
+-- PowerShell can create a file before releasing its exclusive handle.
+-- Test the read itself and retry inside the existing bounded wait.
+local function read_marker(path)
+  local ok, lines = pcall(fn.readfile, path)
+  return ok and lines or {}
+end
 local function worker(path)
   return {
     vim.v.progpath,
@@ -117,9 +123,7 @@ local function test()
       if
         not vim.wait(
           10000,
-          function()
-            return fn.filereadable(output) == 1 and vim.trim(fn.readfile(output)[1] or "") == token
-          end,
+          function() return vim.trim(read_marker(output)[1] or "") == token end,
           10
         )
       then
@@ -140,10 +144,7 @@ local function test()
         term:write("echo $$ > " .. token .. ".pid")
         local pid = fn.jobpid(term.job_id)
         wait_for(
-          function()
-            return fn.filereadable(output .. ".pid") == 1
-              and tonumber(fn.readfile(output .. ".pid")[1]) == pid
-          end,
+          function() return tonumber(read_marker(output .. ".pid")[1]) == pid end,
           "PTY did not own the interactive " .. shell .. " process"
         )
         assert(term.name == shell and terms.identify(api.nvim_buf_get_name(term.bufnr)) == term.id)
@@ -177,10 +178,7 @@ local function test()
   local channel = shell.job_id
   assert(not shell:is_open())
   wait_for(
-    function()
-      return fn.filereadable("cold.txt") == 1
-        and vim.trim(fn.readfile("cold.txt")[1] or "") == "cold-start"
-    end,
+    function() return vim.trim(read_marker("cold.txt")[1] or "") == "cold-start" end,
     "the background command did not run"
   )
   local other = api.nvim_create_buf(false, true)
@@ -276,12 +274,13 @@ local function test()
     local job, buf = term.job_id, term.bufnr
     assert(not channels[job])
     channels[job] = true
-    wait_for(
-      function() return fn.filereadable(marker) == 1 and #fn.readfile(marker) >= 2 end,
-      "worker startup"
-    )
-    assert(fn.jobpid(job) == tonumber(fn.readfile(marker)[1]))
-    assert(uv.fs_realpath(tmp) == uv.fs_realpath(fn.readfile(marker)[2]))
+    local lines
+    wait_for(function()
+      lines = read_marker(marker)
+      return #lines >= 2
+    end, "worker startup")
+    assert(fn.jobpid(job) == tonumber(lines[1]))
+    assert(uv.fs_realpath(tmp) == uv.fs_realpath(lines[2]))
     for _ = 1, 15 do
       term:close()
       assert(api.nvim_get_current_win() == editor)

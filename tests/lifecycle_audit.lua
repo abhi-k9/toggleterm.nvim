@@ -81,8 +81,9 @@ end
 local function checkpoint(text) vim.rpcnotify(1, "nvim_exec_lua", "print(...)", { text }) end
 local function path(name) return tmp .. "/" .. name end
 local function read(name)
-  local file = path(name)
-  if fn.filereadable(file) == 1 then return vim.trim(fn.readfile(file)[1] or "") end
+  -- Windows can expose the directory entry before the writer unlocks it.
+  local ok, lines = pcall(fn.readfile, path(name))
+  if ok and lines[1] then return vim.trim(lines[1]) end
 end
 local function canon(dir)
   local full = vim.fs.normalize(uv.fs_realpath(dir) or dir, { expand_env = false })
@@ -177,7 +178,10 @@ exit "$1"]],
 end
 local function ready()
   wait_for("missing environment marker", function() return read("ready") == token end)
-  check(canon(assert(read("cwd"))) == canon(tmp), "incorrect shell cwd")
+  wait_for("incorrect shell cwd", function()
+    local dir = read("cwd")
+    return dir and canon(dir) == canon(tmp)
+  end)
 end
 local function text(t) return table.concat(api.nvim_buf_get_lines(t.bufnr, 0, -1, false), "\n") end
 local function visible(t, expected)

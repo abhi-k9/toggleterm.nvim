@@ -136,6 +136,50 @@ local function test()
       print("shell unavailable", shell)
     end
   end
+  -- The UI-attached host opens a numbered background shell, then rapidly
+  -- shows and hides it while a separate runner owns another PTY. Exercise
+  -- explicit shutdown while both processes are still alive on ConPTY too.
+  tt.setup({
+    start_in_insert = true,
+    direction = "float",
+    shell = fn.has("win32") == 1 and "cmd.exe" or "/bin/sh",
+  })
+  local old_cwd = fn.getcwd()
+  vim.cmd.lcd(fn.fnameescape(tmp))
+  vim.cmd(
+    [[37TermExec cmd="echo cold-start > cold.txt" open=0 name="background shell" direction=horizontal]]
+  )
+  local shell = assert(terms.get(37))
+  local channel = shell.job_id
+  assert(not shell:is_open())
+  wait_for(
+    function()
+      return fn.filereadable("cold.txt") == 1
+        and vim.trim(fn.readfile("cold.txt")[1] or "") == "cold-start"
+    end,
+    "the background command did not run"
+  )
+  local other = api.nvim_create_buf(false, true)
+  local outside = api.nvim_buf_call(
+    other,
+    function() return fn.jobstart(worker(tmp .. "/outside"), { term = true }) end
+  )
+  assert(outside > 0 and not vim.b[other].toggle_number)
+  for _ = 1, 25 do
+    vim.cmd("37TermFocus")
+    assert(shell:is_focused() and not vim.bo[shell.bufnr].buflisted)
+    vim.cmd("37TermHide")
+    assert(shell.job_id == channel and api.nvim_get_current_win() == editor)
+  end
+  assert(fn.jobwait({ channel }, 0)[1] == -1)
+  shell:shutdown()
+  assert(fn.jobwait({ channel }, 5000)[1] ~= -1)
+  assert(not terms.get(37) and not api.nvim_buf_is_valid(shell.bufnr))
+  assert(fn.jobwait({ outside }, 0)[1] == -1)
+  fn.jobstop(outside)
+  assert(fn.jobwait({ outside }, 5000)[1] ~= -1)
+  if api.nvim_buf_is_valid(other) then api.nvim_buf_delete(other, { force = true }) end
+  vim.cmd.lcd(fn.fnameescape(old_cwd))
   tt.setup({ start_in_insert = false })
   local sentinel = Terminal:new({ hidden = true, cmd = worker(tmp .. "/helper") })
   sentinel:spawn()

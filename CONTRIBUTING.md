@@ -62,13 +62,34 @@ To avoid a loading cycle, UI code uses the registry for lookups and calls
 methods on the terminal objects it receives. The registry has no dependency
 on the UI. Public lookup functions are also available from `toggleterm.terminal`.
 
+### Command and picker boundaries
+
+[commands.lua](lua/toggleterm/commands.lua) must remain loadable with just
+`dofile` before any plugin modules are on the runtime path. Test new Ex
+commands both cold and after setup. [manager.lua](lua/toggleterm/manager.lua)
+uses `vim.ui.select` and `vim.ui.input`. Recheck job identity whenever a
+picker or prompt yields control. Directory filters operate on tracked paths,
+so never send a probe to an interactive shell.
+
+Restart stages the new buffer before discarding the old log. A synchronous
+failure must roll back the channel, buffer, status and name. During editor
+shutdown check the buffer's channel before stopping any job. The shared
+250 ms wait lets Neovim reap its own children without waiting per terminal.
+
 ## Run the checks
 
 Run these commands from the repository root. The smoke test exercises opening, hiding, reopening and tab-local focus. CI runs it on Linux, macOS and Windows.
 
 ```sh
 nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
+nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
 ```
+
+The lifecycle driver launches real PTYs, tests rapid hide/reopen and
+restart cycles, verifies the final output and checks ownership at shutdown.
+The Windows runner attaches a UI to exercise ConPTY with cmd.exe, Windows
+PowerShell and PowerShell 7. On Unix it reports unavailable optional shells.
+See [BENCHMARKS.md](BENCHMARKS.md) for the comparison driver.
 
 For the full suite, use Neovim 0.12, 0.13 or nightly on Linux to match CI. On first run, the [test initialization file](tests/minimal_init.lua) uses Git to fetch a pinned Plenary commit into the ignored `.tests/` directory. Each spec runs in a child Neovim with the same initialization file.
 

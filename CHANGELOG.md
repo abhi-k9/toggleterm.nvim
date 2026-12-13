@@ -2,6 +2,13 @@
 
 ## Fork highlights
 
+- Use `TermManage`, `TermHide` and scoped `TermSelect` directory filters to
+  find existing shells and act on them without sending a command.
+- Preserve logs on synchronous restart failures. Validate shell and argv
+  launches, guard delayed picker actions and reap owned PTYs at shutdown.
+- Share count-aware commands with lazy loaders. Fit floats on small screens
+  and avoid repeated sorting, filetype hooks and window reconfiguration.
+
 - Require Neovim 0.12 or newer. See the [migration guide](README.md#moving-from-akinshotoggletermnvim).
 - Add tab-local scope, `TermFocus`, `TermNext`, `TermPrev`, background `TermExec`
   and an options table for Lua callers.

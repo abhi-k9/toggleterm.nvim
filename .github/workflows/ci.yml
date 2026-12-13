@@ -52,6 +52,10 @@ jobs:
       - name: Exercise native PTYs, restarts and shutdown
         timeout-minutes: 2
         run: nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
+      - name: Audit 192 lifecycles and verify editor shutdown
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 6
+        run: nvim --headless -u NONE -i NONE -l tests/lifecycle_audit.lua
       # Shell assertions in the full suite use POSIX commands and Linux paths.
       - name: Run Plenary integration tests
         if: runner.os == 'Linux'

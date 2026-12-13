@@ -4,8 +4,9 @@
 
 - Use `TermManage`, `TermHide` and scoped `TermSelect` directory filters to
   find existing shells and act on them without sending a command.
-- Stop and poll the owned channel before wiping a terminal with pending
-  input. This prevents a Neovim 0.13 stall after background `TermExec`.
+- On Unix, stop and poll the owned channel before wiping a terminal with
+  pending input. This prevents a Neovim 0.13 stall after background
+  `TermExec`. On Windows, let Neovim close the ConPTY once during the wipe.
 - Preserve logs on synchronous restart failures. Validate shell and argv
   launches, guard delayed picker actions and reap owned PTYs at shutdown.
 - Share count-aware commands with lazy loaders. Fit floats on small screens

@@ -223,7 +223,9 @@ end
 -- as chansend(). Stop first and poll the channel before removing its buffer.
 -- Only jobs that received programmatic input need this extra round trip.
 function M.before_wipe(term)
-  if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
+  -- ConPTY already handles the wipe. Stopping a live cmd.exe and then
+  -- wiping it in the same turn can terminate the embedded Windows editor.
+  if windows or not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
   local id = stop(term)
   if not id then return end
   fn.jobwait({ id }, 0)
@@ -266,7 +268,7 @@ function M.write(term, cmd)
     if #cmd == 0 then return end
     cmd = table.concat(cmd, term.newline_chr)
   end
-  input_jobs[term] = term.job_id
+  if not windows then input_jobs[term] = term.job_id end
   fn.chansend(term.job_id, cmd .. term.newline_chr)
 end
 

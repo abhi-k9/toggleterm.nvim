@@ -18,9 +18,11 @@ if fn.has("win32") == 1 and not vim.g.lifecycle_attached and arg[1] ~= "child" t
   ]],
     {}
   )
-  vim.rpcnotify(editor, "nvim_command", "qa!")
-  fn.jobwait({ editor }, 5000)
-  assert(ok, vim.inspect(result))
+  -- If the embedded editor exited early, preserve the failing RPC and
+  -- status instead of hiding them behind a second "invalid channel" error.
+  pcall(vim.rpcnotify, editor, "nvim_command", "qa!")
+  local status = fn.jobwait({ editor }, 5000)[1]
+  assert(ok and status == 0, vim.inspect({ result = result, editor_exit = status }))
   print("Windows lifecycle passed", vim.inspect(result))
   return
 end

@@ -1,0 +1,157 @@
+-- Standalone PTY tests for Windows, macOS and Linux. The same executable
+-- plays the child so no shell quoting or extra test dependency is required.
+local api, fn, uv = vim.api, vim.fn, vim.uv
+if arg[1] == "child" then
+  local marker = arg[2]
+  fn.writefile({ tostring(fn.getpid()), uv.cwd() }, marker)
+  print("worker ready")
+  if not vim.wait(30000, function() return fn.filereadable(marker .. ".stop") == 1 end, 10) then
+    os.exit(9)
+  end
+  print("last worker line")
+  os.exit(7)
+end
+local repo = fn.getcwd()
+vim.opt.runtimepath:prepend(repo)
+local tt = require("toggleterm")
+local terms = require("toggleterm.terminal")
+local Terminal = terms.Terminal
+local tmp = fn.tempname() .. " project"
+fn.mkdir(tmp, "p")
+local function wait_for(predicate, reason) assert(vim.wait(10000, predicate, 10), reason) end
+local function worker(path)
+  return {
+    vim.v.progpath,
+    "--headless",
+    "-u",
+    "NONE",
+    "-i",
+    "NONE",
+    "-l",
+    repo .. "/tests/lifecycle.lua",
+    "child",
+    path,
+  }
+end
+local function visible_text(term)
+  return table.concat(api.nvim_buf_get_lines(term.bufnr, 0, -1, false), "\n")
+end
+local function test()
+  local editor = api.nvim_get_current_win()
+  local buffers = #api.nvim_list_bufs()
+  local shells = fn.has("win32") == 1
+      and { "cmd.exe", "powershell.exe -NoLogo -NoProfile", "pwsh -NoLogo -NoProfile" }
+    or { "/bin/sh", "/bin/bash", "/bin/zsh", "fish", "nu" }
+  for _, shell in ipairs(shells) do
+    local bin = shell:match("^%S+")
+    if fn.executable(bin) == 1 then
+      tt.setup({ shell = shell, start_in_insert = false })
+      local term = Terminal:new({ close_on_exit = false }):toggle()
+      local token = "terminal" .. term.job_id
+      -- Wait for actual subprocess output, not the echoed input line.
+      local output = tmp .. "/" .. token
+      local cmd = bin:find("powershell") or bin:find("pwsh")
+      local write = cmd and ('[IO.File]::WriteAllText("' .. output .. '", "' .. token .. '")')
+        or bin == "nu" and ('"' .. token .. '" | save "' .. output .. '"')
+        or ("echo " .. token .. ' > "' .. output .. '"')
+      term:write(write)
+      wait_for(
+        function()
+          return fn.filereadable(output) == 1 and vim.trim(fn.readfile(output)[1] or "") == token
+        end,
+        "no shell output from " .. shell
+      )
+      term:write("exit")
+      wait_for(function() return term.exit_code ~= nil end, "no exit from " .. shell)
+      assert(terms.get(term.id) == term and term:is_open(), shell)
+      term:shutdown()
+      print("shell passed", shell)
+    else
+      assert(fn.has("win32") == 0, "missing Windows shell: " .. shell)
+      print("shell unavailable", shell)
+    end
+  end
+  tt.setup({ start_in_insert = false })
+  local sentinel = Terminal:new({ hidden = true, cmd = worker(tmp .. "/helper") })
+  sentinel:spawn()
+  wait_for(function() return fn.filereadable(tmp .. "/helper") == 1 end, "helper failed")
+  local marker = tmp .. "/child"
+  local stream = {}
+  local term = Terminal:new({
+    cmd = worker(marker),
+    dir = tmp,
+    close_on_exit = "on_success",
+    on_stdout = function(_, _, chunk) vim.list_extend(stream, chunk) end,
+  })
+  local channels = {}
+  for cycle = 1, 4 do
+    if cycle == 1 then
+      term:open()
+    else
+      term:restart()
+    end
+    local job, buf = term.job_id, term.bufnr
+    assert(not channels[job])
+    channels[job] = true
+    wait_for(
+      function() return fn.filereadable(marker) == 1 and #fn.readfile(marker) >= 2 end,
+      "worker startup"
+    )
+    assert(fn.jobpid(job) == tonumber(fn.readfile(marker)[1]))
+    assert(uv.fs_realpath(tmp) == uv.fs_realpath(fn.readfile(marker)[2]))
+    for _ = 1, 15 do
+      term:close()
+      assert(api.nvim_get_current_win() == editor)
+      term:open()
+      assert(term.job_id == job and term.bufnr == buf and term:is_focused())
+    end
+    fn.writefile({ "stop" }, marker .. ".stop")
+    wait_for(
+      function()
+        return term.exit_code == 7 and visible_text(term):find("last worker line", 1, true) ~= nil
+      end,
+      "missing retained output"
+    )
+    assert(table.concat(stream):find("last worker line", 1, true))
+    assert(fn.jobwait({ job }, 0)[1] ~= -1)
+    assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1)
+    fn.delete(marker)
+    fn.delete(marker .. ".stop")
+    stream = {}
+  end
+  term:shutdown()
+  local helper = sentinel.job_id
+  sentinel:shutdown()
+  wait_for(function() return fn.jobwait({ helper }, 0)[1] ~= -1 end, "helper survived shutdown")
+  assert(#terms.get_all(true) == 0 and #api.nvim_list_bufs() == buffers)
+  -- Ask a disposable editor to quit with a live child. Observe only the PID
+  -- reported by our fixture. Never signal a process by a guessed PID.
+  local nested = fn.jobstart(
+    { vim.v.progpath, "--embed", "--headless", "-u", "NONE", "-i", "NONE" },
+    { rpc = true }
+  )
+  local pid = vim.rpcrequest(
+    nested,
+    "nvim_exec_lua",
+    [[
+    local root,argv=...
+    vim.opt.runtimepath:prepend(root)
+    require("toggleterm").setup()
+    local t=require("toggleterm.terminal").Terminal:new({cmd=argv})
+    t:spawn()
+    return vim.fn.jobpid(t.job_id)
+  ]],
+    { repo, worker(marker) }
+  )
+  wait_for(function() return fn.filereadable(marker) == 1 end, "nested child startup")
+  vim.rpcnotify(nested, "nvim_command", "qa!")
+  assert(fn.jobwait({ nested }, 10000)[1] == 0, "nested editor exit")
+  wait_for(function() return not uv.kill(pid, 0) end, "child survived editor exit")
+end
+local ok, err = xpcall(test, debug.traceback)
+for _, term in ipairs(terms.get_all(true)) do
+  term:shutdown()
+end
+fn.delete(tmp, "rf")
+assert(ok, err)
+print("terminal lifecycle passed")

@@ -49,6 +49,8 @@ jobs:
           Join-Path $env:RUNNER_TEMP 'nvim-win64\bin' | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Open and reopen terminals and verify tab ownership
         run: nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
+      - name: Exercise native PTYs, restarts and shutdown
+        run: nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
       # Shell assertions in the full suite use POSIX commands and Linux paths.
       - name: Run Plenary integration tests
         if: runner.os == 'Linux'

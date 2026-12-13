@@ -420,6 +420,7 @@ function M.is_float(window) return fn.win_gettype(window) == "popup" end
 ---Close and save terminals that are currently in view.
 ---@param windows TerminalWindow[]
 function M.close_and_save_terminal_view(windows)
+  local snapshot = terms.registration_serial()
   local terminals, seen = {}, {}
   local focused_term_id = terms.get_focused_id() or M.get_last_focus()
   -- A manual :split can show one buffer twice. Hide both windows, but
@@ -441,7 +442,7 @@ function M.close_and_save_terminal_view(windows)
       end
     end
   end
-  M.save_terminal_view(terminals, focused_term_id)
+  M.save_terminal_view(terminals, focused_term_id, snapshot)
 end
 
 ---Open terminals that were saved in the last terminal view.
@@ -452,14 +453,14 @@ function M.open_terminal_view(size, direction)
   local terminal_view = M.get_terminal_view()
   if not vim.tbl_isempty(terminal_view.terminals) then
     for _, term_id in ipairs(terminal_view.terminals) do
-      local term = terms.get(term_id)
+      local term = terms.view_member(terminal_view, term_id)
       if term and (not tab or term.tabpage == tab) then
         if not term:is_open() then term:open(size, direction, previous) end
         previous = term
         opened = true
       end
     end
-    local focus_term = terms.get(terminal_view.focus_term_id)
+    local focus_term = terms.view_member(terminal_view, terminal_view.focus_term_id)
     if focus_term and (not tab or focus_term.tabpage == tab) then focus_term:focus() end
     M.save_terminal_view({}, nil)
   end

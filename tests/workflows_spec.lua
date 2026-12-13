@@ -42,6 +42,25 @@ describe("Terminal workflows", function()
     assert.equals(expected, fn.readfile(output)[1])
   end
 
+  for _, scope in ipairs({ "global", "tab" }) do
+    it("does not restore a reused ID from a saved " .. scope .. " view", function()
+      toggleterm.setup({ scope = scope, start_in_insert = false })
+      local survivor = Terminal:new({ id = 11 }):toggle()
+      local old = Terminal:new({ id = 15 }):toggle()
+      toggleterm.toggle()
+      old:shutdown()
+      local replacement = Terminal:new({ id = 15 })
+      replacement:spawn()
+      local job = replacement.job_id
+      assert.is_nil(terms.get_last_focused())
+      toggleterm.toggle()
+      assert.is_true(survivor:is_focused())
+      assert.is_false(replacement:is_open())
+      assert.equals(job, replacement.job_id)
+      assert.equals(-1, fn.jobwait({ job }, 0)[1])
+    end)
+  end
+
   it("keeps a reused editor split and focus when its old job exits", function()
     local term = Terminal:new():toggle()
     local win = term.window

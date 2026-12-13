@@ -70,6 +70,7 @@ local function toggle_nth_term(num, size, dir, direction, name)
   if
     not term.hidden
     and not term:is_open()
+    and terms.get(term.id) == term
     and (not tab or term.tabpage == tab)
     and not ui.find_open_windows()
   then

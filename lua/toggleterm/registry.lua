@@ -6,6 +6,9 @@ local M = {}
 local global_state = {}
 ---@type table<number, Terminal>
 local terminals = {}
+-- IDs can be reused after a wipe. A registration survives restart but ends
+-- on removal. Store numbers in tab variables so history never pins a job.
+local serial, registered = 0, {}
 -- Cache only ordering. Visibility, tab ownership, names and process state
 -- can change without a registration. Never hand the cached list to a caller.
 local ordered
@@ -23,8 +26,17 @@ local function state()
   return tab and vim.t[tab] or global_state
 end
 
-function M.set_last_focus(id) state().toggleterm_last_focus = id end
-function M.get_last_focus() return state().toggleterm_last_focus end
+function M.set_last_focus(id)
+  local scope = state()
+  scope.toggleterm_last_focus = id
+  scope.toggleterm_last_registration = registered[id]
+end
+
+function M.get_last_focus()
+  local scope = state()
+  local id = scope.toggleterm_last_focus
+  if registered[id] and registered[id] == scope.toggleterm_last_registration then return id end
+end
 function M.set_origin_window() state().toggleterm_origin = api.nvim_get_current_win() end
 function M.get_origin_window() return state().toggleterm_origin end
 
@@ -35,9 +47,12 @@ end
 ---@class TerminalView
 ---@field terminals number[]
 ---@field focus_term_id? number
+---@field serial? number
 
-function M.save_terminal_view(ids, focus)
-  state().toggleterm_view = { terminals = ids, focus_term_id = focus }
+function M.registration_serial() return serial end
+
+function M.save_terminal_view(ids, focus, snapshot)
+  state().toggleterm_view = { terminals = ids, focus_term_id = focus, serial = snapshot or serial }
 end
 
 ---@return TerminalView
@@ -63,6 +78,8 @@ end
 function M.add(term)
   if terminals[term.id] and terminals[term.id] ~= term then term.id = M.next_id() end
   if terminals[term.id] ~= term then
+    serial = serial + 1
+    registered[term.id] = serial
     ordered = nil
     terminals[term.id] = term
   end
@@ -70,6 +87,7 @@ end
 
 function M.remove(term)
   if terminals[term.id] == term then
+    registered[term.id] = nil
     ordered = nil
     terminals[term.id] = nil
   end
@@ -82,6 +100,15 @@ function M.get(id, include_hidden)
   local term = terminals[id]
   if term and (include_hidden or not term.hidden) then return term end
   return nil
+end
+
+-- Recheck each member as it opens. An earlier on_open hook can replace a
+-- later member of the saved group, including the intended focus target.
+---@param view TerminalView
+---@param id? number
+---@return Terminal?
+function M.view_member(view, id)
+  if id and registered[id] and registered[id] <= (view.serial or 0) then return M.get(id) end
 end
 
 -- Adopt jobs from a closed tab on the first scoped lookup. This also handles

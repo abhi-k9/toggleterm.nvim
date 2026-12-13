@@ -208,8 +208,8 @@ local function test()
     assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1, "helper stopped with another PTY")
   end
   -- An external delete bypasses Terminal:shutdown(). Let the worker start
-  -- before writing, then wipe in the very same turn. Check both visibility
-  -- states and a real child PID in addition to Neovim's job table.
+  -- before writing, then wipe immediately or in the next scheduled callback.
+  -- Check both visibility states and the PID independently of the job table.
   checkpoint("external wipes with pending input")
   for i, action in ipairs({ "api", "bdelete", "bunload", "bwipeout" }) do
     local ready = tmp .. "/external" .. i
@@ -222,11 +222,19 @@ local function test()
     local buf, channel = t.bufnr, t.job_id
     wait_for(function() return fn.filereadable(ready) == 1 end, "external worker startup")
     local pid = fn.jobpid(channel)
-    t:write("pending")
-    if action == "api" then
-      api.nvim_buf_delete(buf, { force = true })
+    local function wipe()
+      if action == "api" then
+        api.nvim_buf_delete(buf, { force = true })
+      else
+        vim.cmd(action .. "! " .. buf)
+      end
+    end
+    local paste = action == "bunload" and fn.has("win32") == 0
+    t:write(paste and string.rep("x", 65536) or "pending")
+    if action == "bwipeout" then
+      vim.schedule(wipe)
     else
-      vim.cmd(action .. "! " .. buf)
+      wipe()
     end
     wait_for(function() return not uv.kill(pid, 0) end, action .. " left a child running")
     assert(fn.jobwait({ channel }, 0)[1] ~= -1)

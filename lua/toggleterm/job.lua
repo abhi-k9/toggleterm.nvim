@@ -6,9 +6,10 @@ local constants = require("toggleterm.constants")
 local registry = require("toggleterm.registry")
 local utils = require("toggleterm.utils")
 local M = {}
--- Track only writes in this event-loop turn. Neovim can safely wipe
--- older PTYs without an additional stop request.
----@type table<Terminal, number>
+-- A scheduled callback can run before libuv has drained a large write.
+-- Track which job received input separately from the much narrower window
+-- in which it is safe to request an explicit stop on ConPTY.
+---@type table<Terminal, {id: number, current_turn: boolean}>
 local input_jobs = setmetatable({}, { __mode = "k" })
 local windows = fn.has("win32") == 1
 local function cmd_exe(shell)
@@ -225,7 +226,8 @@ end
 function M.before_wipe(term)
   -- ConPTY can crash the editor if a running shell receives a redundant
   -- stop request after Neovim already processed its input.
-  if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
+  local input = input_jobs[term]
+  if not input or input.id ~= term.job_id or not input.current_turn then return end
   local id = stop(term)
   if not id then return end
   input_jobs[term] = nil
@@ -235,12 +237,22 @@ end
 
 -- :bwipeout and nvim_buf_delete bypass before_wipe. By BufWipeout Neovim
 -- has already closed the PTY. Its channel cleanup can requeue itself until
--- libuv completes the write. Poll only fast events, without sleeping or
--- dispatching the same cleanup queue recursively via jobwait().
+-- libuv completes the write. Only process fast events here. A jobwait()
+-- could dispatch the same cleanup queue recursively.
 function M.on_wipe(term)
-  if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
+  local input = input_jobs[term]
+  if not input or input.id ~= term.job_id then return end
   input_jobs[term] = nil
+  if term.exit_code ~= nil then return end
   vim.wait(0, nil, 1, true)
+  -- A large Unix paste may need several polls. The channel can already
+  -- be gone, so observe the buffer's PID with signal zero only. Never stop
+  -- or signal another shell by PID. Keep the wait bounded for slow exits.
+  if windows then return end
+  local pid = vim.b[term.bufnr].terminal_job_pid
+  if type(pid) == "number" and pid > 0 then
+    vim.wait(250, function() return not vim.uv.kill(pid, 0) end, 1, true)
+  end
 end
 
 -- Give the editor one bounded opportunity to reap our PTYs before it exits.
@@ -280,11 +292,11 @@ function M.write(term, cmd)
     cmd = table.concat(cmd, term.newline_chr)
   end
   local id = term.job_id
-  if input_jobs[term] ~= id then
-    input_jobs[term] = id
-    vim.schedule(function()
-      if input_jobs[term] == id then input_jobs[term] = nil end
-    end)
+  local input = input_jobs[term]
+  if not input or input.id ~= id or not input.current_turn then
+    local write = { id = id, current_turn = true }
+    input_jobs[term] = write
+    vim.schedule(function() write.current_turn = false end)
   end
   fn.chansend(term.job_id, cmd .. term.newline_chr)
 end

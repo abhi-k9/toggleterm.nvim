@@ -182,15 +182,13 @@ end
 function M.find_open_windows(comparator)
   comparator = comparator or default_compare
   local term_wins, is_open = {}, false
-  local tabs = config.scope == "tab" and { api.nvim_get_current_tabpage() }
-    or api.nvim_list_tabpages()
-  for _, tab in ipairs(tabs) do
-    for _, win in pairs(api.nvim_tabpage_list_wins(tab)) do
-      local buf = api.nvim_win_get_buf(win)
-      if comparator(buf) then
-        is_open = true
-        table.insert(term_wins, { window = win, term_id = vim.b[buf].toggle_number })
-      end
+  -- Neovim already flattens windows in tab order for a global search.
+  local windows = config.scope == "tab" and api.nvim_tabpage_list_wins(0) or api.nvim_list_wins()
+  for _, win in ipairs(windows) do
+    local buf = api.nvim_win_get_buf(win)
+    if comparator(buf) then
+      is_open = true
+      table.insert(term_wins, { window = win, term_id = vim.b[buf].toggle_number })
     end
   end
   return is_open, term_wins
@@ -287,13 +285,14 @@ end
 --- @param size? number
 --- @param term Terminal
 --- @param previous? Terminal last opened terminal when restoring a group
-function M.open_split(size, term, previous)
+--- @param empty_layout? boolean the caller has just established that no terminals are visible
+function M.open_split(size, term, previous, empty_layout)
   -- Within a group, the last split is already known. For a single open
   -- discover the current layout so manually rearranged splits are respected.
   local split_win
   if previous and previous:is_split() and previous:is_open() then
     split_win = previous.window
-  else
+  elseif not empty_layout then
     local _, windows = M.find_open_windows()
     if #windows > 0 then split_win = windows[#windows].window end
   end
@@ -392,7 +391,7 @@ function M.close(term)
   if not M.term_has_open_win(term) then return end
   -- A project tab can be closed while its terminal tab survives. Leave
   -- an editor buffer in the final window instead of closing Neovim.
-  if not term:is_float() and #api.nvim_list_tabpages() == 1 and fn.winnr("$") == 1 then
+  if not term:is_float() and fn.winnr("$") == 1 and #api.nvim_list_tabpages() == 1 then
     api.nvim_win_call(term.window, function() vim.cmd("hide enew") end)
   elseif term:is_split() then
     close_split(term)
@@ -450,7 +449,7 @@ end
 
 ---Open terminals that were saved in the last terminal view.
 ---@return boolean
-function M.open_terminal_view(size, direction)
+function M.open_terminal_view(size, direction, empty_layout)
   local opened, previous = false, nil
   local tab = M.scope_tabpage()
   local terminal_view = M.get_terminal_view()
@@ -458,7 +457,12 @@ function M.open_terminal_view(size, direction)
     for _, term_id in ipairs(terminal_view.terminals) do
       local term = terms.view_member(terminal_view, term_id)
       if term and (not tab or term.tabpage == tab) then
-        if not term:is_open() then term:open(size, direction, previous) end
+        -- The initial scan is valid only until the first open. Hooks can
+        -- rearrange windows before we reach the next group member.
+        -- A global miss also rules out a surviving duplicate in another tab.
+        if empty_layout and not tab then term.window = nil end
+        if not term:is_open() then term:open(size, direction, previous, nil, empty_layout) end
+        empty_layout = false
         previous = term
         opened = true
       end

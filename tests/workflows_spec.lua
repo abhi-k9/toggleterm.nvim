@@ -88,6 +88,23 @@ describe("Terminal workflows", function()
     assert.equals(2, #terms.get_all(false, owner))
   end)
 
+  it("uses a single layout search to restore a saved group", function()
+    local ui = require("toggleterm.ui")
+    local one = Terminal:new():toggle()
+    local two = Terminal:new():toggle()
+    toggleterm.toggle()
+    local find, scans = ui.find_open_windows, 0
+    ui.find_open_windows = function(...)
+      scans = scans + 1
+      return find(...)
+    end
+    local ok, err = pcall(toggleterm.toggle)
+    ui.find_open_windows = find
+    assert(ok, err)
+    assert.is_true(one:is_open() and two:is_open())
+    assert.equals(1, scans)
+  end)
+
   it("keeps a reused editor split and focus when its old job exits", function()
     local term = Terminal:new():toggle()
     local win = term.window

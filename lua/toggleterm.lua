@@ -46,7 +46,7 @@ end
 local function smart_toggle(size, dir, direction, name)
   local has_open, windows = ui.find_open_windows()
   if not has_open then
-    if not ui.open_terminal_view(size, direction) then
+    if not ui.open_terminal_view(size, direction, true) then
       local term_id = terms.get_toggled_id()
       local term = terms.get_or_create_term(term_id, dir, direction, name)
       term:open(size, direction)

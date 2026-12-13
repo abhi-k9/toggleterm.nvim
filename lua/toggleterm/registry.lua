@@ -9,6 +9,9 @@ local terminals = {}
 -- IDs can be reused after a wipe. A registration survives restart but ends
 -- on removal. Store numbers in tab variables so history never pins a job.
 local serial, registered = 0, {}
+-- Keep negative lookups outside the object. Callers can inspect the last
+-- window handle after hiding a terminal, including during background writes.
+local missing_window = {}
 -- Cache only ordering. Visibility, tab ownership, names and process state
 -- can change without a registration. Never hand the cached list to a caller.
 local ordered
@@ -67,9 +70,14 @@ function M.owns_window(term)
   -- Closing the tracked split while a duplicate is current doesn't fire
   -- BufEnter for the survivor. Recover once per lost handle. Cache a miss
   -- too, so subsequent output from a hidden shell never scans windows.
+  if missing_window[term.id] == term.window then return false end
   if term.bufnr and api.nvim_buf_is_valid(term.bufnr) and terminals[term.id] == term then
-    term.window = vim.fn.win_findbuf(term.bufnr)[1]
-    return term.window ~= nil
+    local survivor = vim.fn.win_findbuf(term.bufnr)[1]
+    if survivor then
+      term.window = survivor
+      return true
+    end
+    missing_window[term.id] = term.window
   end
   return false
 end
@@ -97,6 +105,7 @@ end
 function M.remove(term)
   if terminals[term.id] == term then
     registered[term.id] = nil
+    missing_window[term.id] = nil
     ordered = nil
     terminals[term.id] = nil
   end

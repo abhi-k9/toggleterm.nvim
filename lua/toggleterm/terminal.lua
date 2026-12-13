@@ -94,7 +94,9 @@ local function attach_buffer(term)
     buffer = term.bufnr,
     group = AUGROUP,
     callback = function(event)
-      if term.bufnr == event.buf then registry.remove(term) end
+      if term.bufnr ~= event.buf or registry.get(term.id, true) ~= term then return end
+      registry.remove(term)
+      job.on_wipe(term)
     end,
   })
   setup_buffer_mappings(term.bufnr)

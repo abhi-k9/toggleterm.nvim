@@ -228,8 +228,19 @@ function M.before_wipe(term)
   if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
   local id = stop(term)
   if not id then return end
+  input_jobs[term] = nil
   fn.jobwait({ id }, 0)
   if term.job_id == id then term._stopping = nil end
+end
+
+-- :bwipeout and nvim_buf_delete bypass before_wipe. By BufWipeout Neovim
+-- has already closed the PTY. Its channel cleanup can requeue itself until
+-- libuv completes the write. Poll only fast events, without sleeping or
+-- dispatching the same cleanup queue recursively via jobwait().
+function M.on_wipe(term)
+  if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
+  input_jobs[term] = nil
+  vim.wait(0, nil, 1, true)
 end
 
 -- Give the editor one bounded opportunity to reap our PTYs before it exits.

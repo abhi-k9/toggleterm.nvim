@@ -207,6 +207,32 @@ local function test()
     assert(not api.nvim_buf_is_valid(buf) and not terms.get(pending.id, true))
     assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1, "helper stopped with another PTY")
   end
+  -- An external delete bypasses Terminal:shutdown(). Let the worker start
+  -- before writing, then wipe in the very same turn. Check both visibility
+  -- states and a real child PID in addition to Neovim's job table.
+  checkpoint("external wipes with pending input")
+  for i, action in ipairs({ "api", "bdelete", "bunload", "bwipeout" }) do
+    local ready = tmp .. "/external" .. i
+    local t = Terminal:new({ cmd = worker(ready), close_on_exit = false })
+    if i % 2 == 0 then
+      t:open()
+    else
+      t:spawn()
+    end
+    local buf, channel = t.bufnr, t.job_id
+    wait_for(function() return fn.filereadable(ready) == 1 end, "external worker startup")
+    local pid = fn.jobpid(channel)
+    t:write("pending")
+    if action == "api" then
+      api.nvim_buf_delete(buf, { force = true })
+    else
+      vim.cmd(action .. "! " .. buf)
+    end
+    wait_for(function() return not uv.kill(pid, 0) end, action .. " left a child running")
+    assert(fn.jobwait({ channel }, 0)[1] ~= -1)
+    assert(not api.nvim_buf_is_valid(buf) and not terms.get(t.id, true))
+    assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1, "unrelated helper stopped")
+  end
   checkpoint("restarting helper jobs")
   local marker = tmp .. "/child"
   local stream = {}

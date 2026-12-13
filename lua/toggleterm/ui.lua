@@ -316,6 +316,9 @@ function M.open_split(size, term, previous)
   end
 
   term.window = api.nvim_get_current_win()
+  -- Global placement follows an existing terminal even across tabs. Keep
+  -- that placement if the user later switches to tab-scoped navigation.
+  if config.scope ~= "tab" then term.tabpage = api.nvim_get_current_tabpage() end
   M.resize_split(term, size)
   attach(term)
 end

@@ -77,6 +77,17 @@ describe("Terminal workflows", function()
     assert.equals(job, term.job_id)
   end)
 
+  it("records the tab that actually receives a split in global scope", function()
+    local first = Terminal:new():toggle()
+    vim.cmd("tabnew")
+    local second = Terminal:new():toggle()
+    local owner = api.nvim_win_get_tabpage(second.window)
+    assert.equals(api.nvim_win_get_tabpage(first.window), owner)
+    assert.equals(owner, second.tabpage)
+    toggleterm.setup({ scope = "tab", start_in_insert = false })
+    assert.equals(2, #terms.get_all(false, owner))
+  end)
+
   it("keeps a reused editor split and focus when its old job exits", function()
     local term = Terminal:new():toggle()
     local win = term.window

@@ -94,7 +94,9 @@ local function attach_buffer(term)
     buffer = term.bufnr,
     group = AUGROUP,
     callback = function(event)
-      if term.bufnr == event.buf then registry.remove(term) end
+      if term.bufnr ~= event.buf or registry.get(term.id, true) ~= term then return end
+      registry.remove(term)
+      job.on_wipe(term)
     end,
   })
   setup_buffer_mappings(term.bufnr)
@@ -284,7 +286,7 @@ function Terminal:scroll_bottom()
   if self:is_open() then api.nvim_win_call(self.window, ui.scroll_to_bottom) end
 end
 
-function Terminal:is_focused() return self.window == api.nvim_get_current_win() and self:is_open() end
+function Terminal:is_focused() return self:is_open() and self.window == api.nvim_get_current_win() end
 
 function Terminal:focus()
   if ui.term_has_open_win(self) then api.nvim_set_current_win(self.window) end
@@ -413,7 +415,7 @@ end
 
 -- Only clean up resources allocated for this attempt. In particular, never
 -- wipe an existing job when reattaching it to a window fails.
-local function start(term, show, size, previous, keep_dir)
+local function start(term, show, size, previous, keep_dir, empty_layout)
   local origin = api.nvim_get_current_win()
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
   local cwd = config.autochdir and not fresh and fn.getcwd() or nil
@@ -432,7 +434,9 @@ local function start(term, show, size, previous, keep_dir)
       term._origin = origin
       ui.set_origin_window()
       if term:is_split() then
-        ui.open_split(size, term, previous)
+        -- Fresh launches can run a user command resolver or BufNew hook
+        -- that changes the layout after an earlier search.
+        ui.open_split(size, term, previous, empty_layout and not fresh)
       elseif term:is_tab() then
         ui.open_tab(term)
       else
@@ -484,14 +488,15 @@ end
 ---@param direction? TerminalDirection
 ---@param previous? Terminal preceding split during group restoration
 ---@param keep_dir? boolean preserve cwd when selecting across projects
-function Terminal:open(size, direction, previous, keep_dir)
+---@param empty_layout? boolean internal hint for the first restored split
+function Terminal:open(size, direction, previous, keep_dir, empty_layout)
   if size ~= nil or direction ~= nil then
     config.validate({ size = size, direction = direction })
   end
   if self:is_open() then return self:focus() end
   self.window = nil
   if direction then self.direction = direction end
-  start(self, true, size, previous, keep_dir)
+  start(self, true, size, previous, keep_dir, empty_layout)
 end
 
 ---Open if closed and close if opened

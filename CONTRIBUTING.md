@@ -94,6 +94,20 @@ separate PTY survives shutdown. On Windows this must leave the embedded
 editor running too. Keep the stop-and-poll workaround limited to writes
 in the current event-loop turn.
 
+An external buffer wipe skips `shutdown()`. The channel may already be gone
+when `BufWipeout` runs. The wipe handler lets libuv complete pending writes
+using only fast events. Calling `jobwait()` here can recursively dispatch
+Neovim's terminal cleanup queue. Exercise both adjacent and scheduled wipes
+with a second live PTY before changing this code.
+
+For the [192-cycle audit and paired layout measurements](tests/LIFECYCLE_AUDIT.md),
+run the following command from the checkout. Manual CI runs include the same
+audit on Linux, macOS and Windows.
+
+```sh
+nvim --headless -u NONE -i NONE -l tests/lifecycle_audit.lua
+```
+
 The lifecycle driver launches real PTYs, tests rapid hide/reopen and
 restart cycles, verifies the final output and checks ownership at shutdown.
 The Windows runner attaches a UI to exercise ConPTY with cmd.exe, Windows

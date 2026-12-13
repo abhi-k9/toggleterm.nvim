@@ -236,6 +236,9 @@ To rename an existing terminal, run `:ToggleTermSetName`.
 If any listed terminal in the current scope is open, this closes its terminal
 windows. Otherwise it opens every listed terminal in that scope. Use plain
 `:ToggleTerm` to restore just the previously visible group.
+Wiping a terminal removes it from that history. A background job that later
+receives its ID does not inherit the old group's membership or last focus.
+Restarting a retained terminal keeps its place in the group.
 
 ### `TermExec`
 
@@ -372,6 +375,11 @@ Closing an owning tab keeps its jobs alive. A job with a visible window belongs
 to that window's surviving tab. Otherwise the first tab to look up its scoped
 terminals adopts the job. For example, close a project tab, then run
 `:TermSelect` in the tab where you want to continue working.
+
+In global scope, opening a new split can place it alongside a terminal in
+another tab. Switching to tab scope uses the tab that received the split.
+If you duplicate a terminal with `:split` and close the original window,
+`:TermFocus` can return to the surviving view without creating another split.
 
 ### Sending lines to the terminal
 
@@ -622,6 +630,8 @@ vim.keymap.set("n", "<leader>g", function() lazygit:toggle() end, { silent = tru
 
 Call `term:close()` to hide the window and keep the job alive. Call
 `term:shutdown()` to wipe its buffer and release its ID.
+Use `term:write()` for programmatic input so Toggleterm can track pending
+writes if a command or another plugin immediately wipes the buffer.
 
 ### Terminal methods and callbacks
 

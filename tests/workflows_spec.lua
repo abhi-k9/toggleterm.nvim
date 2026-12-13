@@ -42,6 +42,69 @@ describe("Terminal workflows", function()
     assert.equals(expected, fn.readfile(output)[1])
   end
 
+  for _, scope in ipairs({ "global", "tab" }) do
+    it("does not restore a reused ID from a saved " .. scope .. " view", function()
+      toggleterm.setup({ scope = scope, start_in_insert = false })
+      local survivor = Terminal:new({ id = 11 }):toggle()
+      local old = Terminal:new({ id = 15 }):toggle()
+      toggleterm.toggle()
+      old:shutdown()
+      local replacement = Terminal:new({ id = 15 })
+      replacement:spawn()
+      local job = replacement.job_id
+      assert.is_nil(terms.get_last_focused())
+      toggleterm.toggle()
+      assert.is_true(survivor:is_focused())
+      assert.is_false(replacement:is_open())
+      assert.equals(job, replacement.job_id)
+      assert.equals(-1, fn.jobwait({ job }, 0)[1])
+    end)
+  end
+
+  it("reuses a surviving view when the tracked split is closed externally", function()
+    local editor = api.nvim_get_current_win()
+    local term = Terminal:new():toggle()
+    local tracked, job = term.window, term.job_id
+    vim.cmd("split")
+    local remaining = api.nvim_get_current_win()
+    api.nvim_win_close(tracked, true)
+    api.nvim_set_current_win(editor)
+    assert.is_true(term:is_open())
+    assert.equals(editor, api.nvim_get_current_win())
+    term:open()
+    assert.equals(remaining, api.nvim_get_current_win())
+    assert.same({ remaining }, fn.win_findbuf(term.bufnr))
+    assert.equals(job, term.job_id)
+  end)
+
+  it("records the tab that actually receives a split in global scope", function()
+    local first = Terminal:new():toggle()
+    vim.cmd("tabnew")
+    local second = Terminal:new():toggle()
+    local owner = api.nvim_win_get_tabpage(second.window)
+    assert.equals(api.nvim_win_get_tabpage(first.window), owner)
+    assert.equals(owner, second.tabpage)
+    toggleterm.setup({ scope = "tab", start_in_insert = false })
+    assert.equals(2, #terms.get_all(false, owner))
+  end)
+
+  it("uses a single layout search to restore a saved group", function()
+    local ui = require("toggleterm.ui")
+    local one = Terminal:new():toggle()
+    local two = Terminal:new():toggle()
+    toggleterm.toggle()
+    local find, scans = ui.find_open_windows, 0
+    ui.find_open_windows = function(...)
+      scans = scans + 1
+      return find(...)
+    end
+    local ok, err = pcall(toggleterm.toggle)
+    ui.find_open_windows = find
+    assert(ok, err)
+    assert.is_true(one:is_open() and two:is_open())
+    assert.equals(1, scans)
+  end)
+
   it("keeps a reused editor split and focus when its old job exits", function()
     local term = Terminal:new():toggle()
     local win = term.window

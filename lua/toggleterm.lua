@@ -120,25 +120,6 @@ local function handle_term_leave()
   if term:is_float() then term:close() end
 end
 
--- A marked terminal buffer can outlive its Lua registry entry. Reattach to the
--- existing job using its buffer metadata when Neovim raises TermOpen.
-local function on_term_open()
-  local id, term = terms.identify()
-  if id and not term then
-    local buf = api.nvim_get_current_buf()
-    terms.Terminal
-      :new({
-        id = id,
-        tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
-        bufnr = buf,
-        window = api.nvim_get_current_win(),
-        job_id = vim.b[buf].terminal_job_id,
-        direction = ui.guess_direction(),
-      })
-      :__resurrect()
-  end
-end
-
 ---@class ExecOptions
 ---@field id? integer terminal ID, defaults to the lowest running ID in scope
 ---@field size? integer split width or height
@@ -291,9 +272,9 @@ end
 
 local function setup_autocommands()
   api.nvim_create_augroup(AUGROUP, { clear = true })
-  -- job.start appends the ID using the shell's comment syntax. These
-  -- patterns match the resulting buffer names for POSIX shells and cmd.exe.
-  local toggleterm_pattern = { "term://*#toggleterm#*", "term://*::toggleterm::*" }
+  -- Direct argv launches have no shell comment in the buffer name. Check
+  -- registry ownership in each handler, including for debugger terminals.
+  local toggleterm_pattern = "term://*"
 
   api.nvim_create_autocmd("BufEnter", {
     pattern = toggleterm_pattern,
@@ -308,10 +289,40 @@ local function setup_autocommands()
     callback = handle_term_leave,
   })
 
-  api.nvim_create_autocmd("TermOpen", {
-    pattern = toggleterm_pattern,
+  api.nvim_create_autocmd("VimLeavePre", { group = AUGROUP, callback = job.stop_owned })
+
+  -- Session loading can recreate marked terminal buffers without a Lua
+  -- object. Normal TermOpen events from unrelated tools are never adopted.
+  api.nvim_create_autocmd("SessionLoadPost", {
     group = AUGROUP,
-    callback = on_term_open,
+    callback = function()
+      for _, win in ipairs(api.nvim_list_wins()) do
+        local buf = api.nvim_win_get_buf(win)
+        if vim.bo[buf].buftype == "terminal" then
+          local name = api.nvim_buf_get_name(buf)
+          local id, known = terms.identify(name)
+          if id and not known and vim.b[buf].terminal_job_id then
+            api.nvim_win_call(
+              win,
+              function()
+                terms.Terminal
+                  :new({
+                    id = id,
+                    bufnr = buf,
+                    window = win,
+                    job_id = vim.b[buf].terminal_job_id,
+                    tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
+                    direction = ui.guess_direction(),
+                    dir = fn.getcwd(),
+                    name = name:match("//%d+:(.-)[;&][#:]+toggleterm"),
+                  })
+                  :__resurrect()
+              end
+            )
+          end
+        end
+      end
+    end,
   })
 
   -- One subscription covers floats opened after a direction change, too.

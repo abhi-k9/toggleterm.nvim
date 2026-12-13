@@ -128,9 +128,10 @@ describe("Terminal management", function()
     local lines, columns = vim.o.lines, vim.o.columns
     local ok, err = pcall(function()
       vim.o.lines, vim.o.columns = 10, 30
-      local t = Terminal
-        :new({ direction = "float", float_opts = { width = 90, height = 50, row = -3, col = 120 } })
-        :toggle()
+      local t = Terminal:new({
+        direction = "float",
+        float_opts = { width = 90, height = 50, row = -3, col = 120 },
+      }):toggle()
       local layout = api.nvim_win_get_config(t.window)
       assert.equals(0, layout.col)
       assert.equals(0, layout.row)

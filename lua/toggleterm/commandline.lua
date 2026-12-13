@@ -4,8 +4,15 @@ local fn = vim.fn
 local config = require("toggleterm.config")
 
 local M = {}
-local keys =
-  { cmd = true, dir = true, size = true, direction = true, name = true, go_back = true, open = true }
+local keys = {
+  cmd = true,
+  dir = true,
+  size = true,
+  direction = true,
+  name = true,
+  go_back = true,
+  open = true,
+}
 
 ---@class ParsedArgs: ExecOptions
 ---@field cmd? string

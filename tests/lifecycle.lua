@@ -46,21 +46,53 @@ local function test()
     local bin = shell:match("^%S+")
     if fn.executable(bin) == 1 then
       tt.setup({ shell = shell, start_in_insert = false })
-      local term = Terminal:new({ close_on_exit = false }):toggle()
+      local term = Terminal:new({ close_on_exit = false, dir = tmp }):toggle()
       local token = "terminal" .. term.job_id
       -- Wait for actual subprocess output, not the echoed input line.
       local output = tmp .. "/" .. token
       local cmd = bin:find("powershell") or bin:find("pwsh")
-      local write = cmd and ('[IO.File]::WriteAllText("' .. output .. '", "' .. token .. '")')
-        or bin == "nu" and ('"' .. token .. '" | save "' .. output .. '"')
-        or ("echo " .. token .. ' > "' .. output .. '"')
+      -- Wait for the ConPTY shell to initialize its input mode before
+      -- sending. Use a relative file so the shell must honor the PTY cwd.
+      if fn.has("win32") == 1 then
+        if
+          not vim.wait(
+            12000,
+            function() return visible_text(term):find(">", 1, true) ~= nil end,
+            20
+          )
+        then
+          error(
+            "no prompt from "
+              .. shell
+              .. " status="
+              .. tostring(term.exit_code)
+              .. " "
+              .. visible_text(term)
+          )
+        end
+      end
+      local write = cmd and ("Set-Content " .. token .. " " .. token .. " -Encoding ascii")
+        or bin == "nu" and ('"' .. token .. '" | save ' .. token)
+        or ("echo " .. token .. " > " .. token)
       term:write(write)
-      wait_for(
-        function()
-          return fn.filereadable(output) == 1 and vim.trim(fn.readfile(output)[1] or "") == token
-        end,
-        "no shell output from " .. shell
-      )
+      if
+        not vim.wait(
+          10000,
+          function()
+            return fn.filereadable(output) == 1 and vim.trim(fn.readfile(output)[1] or "") == token
+          end,
+          10
+        )
+      then
+        error(
+          "no output from "
+            .. shell
+            .. " "
+            .. visible_text(term)
+            .. " "
+            .. vim.inspect(fn.readdir(tmp))
+        )
+      end
       term:write("exit")
       wait_for(function() return term.exit_code ~= nil end, "no exit from " .. shell)
       assert(terms.get(term.id) == term and term:is_open(), shell)

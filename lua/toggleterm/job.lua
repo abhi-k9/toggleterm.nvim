@@ -6,6 +6,10 @@ local constants = require("toggleterm.constants")
 local registry = require("toggleterm.registry")
 local utils = require("toggleterm.utils")
 local M = {}
+-- A terminal can outlive many jobs. Track its last input channel without
+-- retaining discarded objects or adding mutable state to callback arguments.
+---@type table<Terminal, number>
+local input_jobs = setmetatable({}, { __mode = "k" })
 local windows = fn.has("win32") == 1
 local function cmd_exe(shell)
   return windows and shell:lower():find("cmd.exe", 1, true) or windows and shell:lower() == "cmd"
@@ -196,21 +200,42 @@ function M.start(term, command, shell)
   api.nvim_buf_call(buf, launch)
 end
 
--- Give the editor one bounded opportunity to reap our PTYs before it exits.
 -- Never infer ownership from a PID, terminal name, filetype or window alone.
+-- Both explicit shutdown and VimLeavePre can run with other PTYs still live.
+local function stop(term)
+  local id, buf = term.job_id, term.bufnr
+  if
+    term.exit_code == nil
+    and id
+    and buf
+    and api.nvim_buf_is_valid(buf)
+    and vim.bo[buf].channel == id
+    and vim.b[buf].toggle_number == term.id
+    and registry.get(term.id, true) == term
+  then
+    term._stopping = true
+    if pcall(fn.jobstop, id) then return id end
+    term._stopping = nil
+  end
+end
+
+-- Neovim 0.13 can spin when a PTY is wiped in the same event-loop turn
+-- as chansend(). Stop first and poll the channel before removing its buffer.
+-- Only jobs that received programmatic input need this extra round trip.
+function M.before_wipe(term)
+  if not input_jobs[term] or input_jobs[term] ~= term.job_id then return end
+  local id = stop(term)
+  if not id then return end
+  fn.jobwait({ id }, 0)
+  if term.job_id == id then term._stopping = nil end
+end
+
+-- Give the editor one bounded opportunity to reap our PTYs before it exits.
 function M.stop_owned()
   local jobs = {}
   for _, term in ipairs(registry.get_all(true)) do
-    if
-      term.exit_code == nil
-      and term.job_id
-      and api.nvim_buf_is_valid(term.bufnr)
-      and vim.bo[term.bufnr].channel == term.job_id
-      and vim.b[term.bufnr].toggle_number == term.id
-    then
-      term._stopping = true
-      if pcall(fn.jobstop, term.job_id) then jobs[#jobs + 1] = term.job_id end
-    end
+    local id = stop(term)
+    if id then jobs[#jobs + 1] = id end
   end
   if #jobs > 0 then fn.jobwait(jobs, 250) end
 end
@@ -241,6 +266,7 @@ function M.write(term, cmd)
     if #cmd == 0 then return end
     cmd = table.concat(cmd, term.newline_chr)
   end
+  input_jobs[term] = term.job_id
   fn.chansend(term.job_id, cmd .. term.newline_chr)
 end
 

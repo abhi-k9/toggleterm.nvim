@@ -140,6 +140,18 @@ local function test()
   local sentinel = Terminal:new({ hidden = true, cmd = worker(tmp .. "/helper") })
   sentinel:spawn()
   wait_for(function() return fn.filereadable(tmp .. "/helper") == 1 end, "helper failed")
+  -- Do not wait for a prompt or yield after writing. A PTY wipe with
+  -- pending input can stall Neovim 0.13 even when the buffer was never shown.
+  for cycle = 1, 4 do
+    local pending = Terminal:new({ cmd = worker(tmp .. "/pending" .. cycle) })
+    pending:spawn()
+    local channel, buf = pending.job_id, pending.bufnr
+    pending:write("echo pending")
+    pending:shutdown()
+    assert(fn.jobwait({ channel }, 5000)[1] ~= -1, "pending write stalled shutdown")
+    assert(not api.nvim_buf_is_valid(buf) and not terms.get(pending.id, true))
+    assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1, "helper stopped with another PTY")
+  end
   local marker = tmp .. "/child"
   local stream = {}
   local term = Terminal:new({

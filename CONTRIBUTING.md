@@ -16,7 +16,7 @@ Run `:1ToggleTerm` and type `echo hello` at the shell prompt. Press `Ctrl-\` the
 
 1. Start in [lua/toggleterm.lua](lua/toggleterm.lua). `setup()` registers commands, mappings and editor events. `:1ToggleTerm` calls `toggle_command()`, which parses the arguments and passes the count to `toggle()`. A positive count selects an ID. An unnumbered toggle saves or restores a group of windows.
 2. Follow `get_or_create_term()` into [terminal.lua](lua/toggleterm/terminal.lua). Construction only prepares a Lua object. `open()` and `spawn()` share a startup path. Only `open()` creates a window with [ui.lua](lua/toggleterm/ui.lua).
-3. Read `start()` in [job.lua](lua/toggleterm/job.lua). It registers the ID before `jobstart()` fires `TermOpen`. Neovim puts the marked command in the buffer name, which lets `identify()` match it to a terminal. A startup error releases resources created for that attempt.
+3. Read `start()` in [job.lua](lua/toggleterm/job.lua). It registers the ID before `jobstart()` fires `TermOpen`. For live jobs `identify()` verifies the current buffer and its local ID against the registry. Only session restoration uses `identify(name)` to parse a marked shell command. Direct argv jobs have no marker. A startup error releases resources created for that attempt.
 4. Compare `:1TermExec cmd="echo hello" open=0`. A background job has a buffer and channel. Code that needs a window belongs in the open path or the `on_open` hook.
 
 ## Terminal lifecycle
@@ -84,6 +84,11 @@ Run these commands from the repository root. The smoke test exercises opening, h
 nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
 nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
 ```
+
+The lifecycle driver includes a deliberate exception to the usual wait for
+child readiness. It writes to an invisible job and immediately shuts it down
+before the event loop can drain the input. Keep the write and shutdown
+adjacent to exercise Neovim 0.13's pending-write behavior.
 
 The lifecycle driver launches real PTYs, tests rapid hide/reopen and
 restart cycles, verifies the final output and checks ownership at shutdown.

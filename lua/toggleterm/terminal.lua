@@ -406,7 +406,7 @@ end
 
 -- Only clean up resources allocated for this attempt. In particular, never
 -- wipe an existing job when reattaching it to a window fails.
-local function start(term, show, size, previous)
+local function start(term, show, size, previous, keep_dir)
   local origin = api.nvim_get_current_win()
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
   local cwd = fn.getcwd()
@@ -434,7 +434,13 @@ local function start(term, show, size, previous)
     if fresh then
       job.start(term, command, shell)
       attach_buffer(term)
-    elseif config.autochdir and term.dir ~= cwd and term.exit_code == nil then
+    elseif
+      not keep_dir
+      and config.autochdir
+      and term.dir ~= cwd
+      and term.exit_code == nil
+      and not term.cmd
+    then
       term:change_dir(cwd)
     end
   end)
@@ -469,12 +475,13 @@ end
 ---@param size? number
 ---@param direction? TerminalDirection
 ---@param previous? Terminal preceding split during group restoration
-function Terminal:open(size, direction, previous)
+---@param keep_dir? boolean preserve cwd when selecting across projects
+function Terminal:open(size, direction, previous, keep_dir)
   config.validate({ size = size, direction = direction })
   if self:is_open() then return self:focus() end
   self.window = nil
   if direction then self.direction = direction end
-  start(self, true, size, previous)
+  start(self, true, size, previous, keep_dir)
 end
 
 ---Open if closed and close if opened

@@ -141,7 +141,7 @@ end
 
 function M.exec_command(args, count)
   local opts = commandline.parse(args)
-  if not opts.cmd then error("TermExec requires cmd='command'", 0) end
+  if not opts.cmd or opts.cmd == "" then error("TermExec requires cmd='command'", 0) end
   opts.id = count
   M.exec(opts.cmd, opts)
 end
@@ -355,32 +355,11 @@ end
 -- Commands
 ---------------------------------------------------------------------------------
 
----@param callback fun(t: Terminal?)
-local function get_subject_terminal(callback)
-  local items = terms.get_all(true, ui.scope_tabpage())
-  if #items == 0 then return utils.notify("No toggleterms are open yet") end
+---Pick a listed terminal with an optional project filter and actions.
+---@param opts? TerminalPickerOptions
+function M.select(opts) require("toggleterm.manager").select(opts) end
 
-  vim.ui.select(items, {
-    prompt = "Please select a terminal to name: ",
-    format_item = function(term) return term.id .. ": " .. term:_display_name() end,
-  }, function(term)
-    if not term then return end
-    callback(term)
-  end)
-end
-
----@param name string
----@param term Terminal
-local function set_term_name(name, term)
-  term.display_name = name
-  if term:is_float() and term:is_open() then ui.update_float(term) end
-end
-
-local function request_term_name(term)
-  vim.ui.input({ prompt = "Please set a name for the terminal" }, function(name)
-    if name and #name > 0 then set_term_name(name, term) end
-  end)
-end
+function M.rename(id, name) require("toggleterm.manager").rename(id, name) end
 
 ---Open or focus a numbered terminal. Without an ID, prefer the last visited
 ---listed terminal in scope, then the first listed terminal, then a new one.
@@ -396,15 +375,23 @@ function M.focus(id)
   term:open()
 end
 
+local function target(id)
+  if id and id > 0 then return terms.get(id, true) end
+  return terms.get(terms.get_focused_id(), true) or terms.get_last_focused()
+end
+
+---Hide a terminal without opening another job or wiping output.
+function M.hide(id)
+  local term = target(id)
+  if term then term:close() end
+end
+
 ---Restart a retained terminal by ID or use the last listed terminal in scope.
 function M.restart(id)
-  local term
-  if id and id > 0 then
-    term = terms.get(id, true)
-  else
-    term = terms.get(terms.get_focused_id(), true) or terms.get_last_focused()
+  local term = target(id)
+  if not term then
+    error("ToggleTerm: no terminal to restart. Use :TermSelect! to inspect jobs.", 0)
   end
-  if not term then error("ToggleTerm: no terminal to restart", 0) end
   return term:restart()
 end
 
@@ -426,90 +413,12 @@ function M.next(include_hidden) cycle(1, include_hidden) end
 ---@param include_hidden boolean? include custom terminals marked hidden
 function M.prev(include_hidden) cycle(-1, include_hidden) end
 
-local function select_terminal(opts)
-  local terminals = terms.get_all(opts.bang, ui.scope_tabpage())
-  if #terminals == 0 then return utils.notify("No toggleterms are open yet", "info") end
-  vim.ui.select(terminals, {
-    prompt = "Please select a terminal to open (or focus): ",
-    format_item = function(term) return term.id .. ": " .. term:_display_name() end,
-  }, function(_, idx)
-    local term = terminals[idx]
-    if not term then return end
-    term:open()
-  end)
-end
-
-local function setup_commands()
-  local command = api.nvim_create_user_command
-  command("TermSelect", select_terminal, { bang = true })
-  command("TermRestart", function(opts) M.restart(opts.count) end, { count = true })
-  command("TermFocus", function(opts) M.focus(opts.count) end, { count = true })
-  command("TermNext", function(opts) M.next(opts.bang) end, { bang = true })
-  command("TermPrev", function(opts) M.prev(opts.bang) end, { bang = true })
-  -- Count is 0 by default
-  command(
-    "TermExec",
-    function(opts) M.exec_command(opts.args, opts.count) end,
-    { count = true, complete = commandline.term_exec_complete, nargs = "*" }
-  )
-
-  command(
-    "TermNew",
-    function(opts) M.new_command(opts.args) end,
-    { count = true, complete = commandline.toggle_term_complete, nargs = "*" }
-  )
-
-  command(
-    "ToggleTerm",
-    function(opts) M.toggle_command(opts.args, opts.count) end,
-    { count = true, complete = commandline.toggle_term_complete, nargs = "*" }
-  )
-
-  command("ToggleTermToggleAll", function() M.toggle_all() end, { bang = true })
-
-  command(
-    "ToggleTermSendVisualLines",
-    function(args) M.send_lines_to_terminal("visual_lines", true, args) end,
-    { range = true, nargs = "?" }
-  )
-
-  command(
-    "ToggleTermSendVisualSelection",
-    function(args) M.send_lines_to_terminal("visual_selection", true, args) end,
-    { range = true, nargs = "?" }
-  )
-
-  command(
-    "ToggleTermSendCurrentLine",
-    function(args) M.send_lines_to_terminal("single_line", true, args) end,
-    { nargs = "?" }
-  )
-
-  command("ToggleTermSetName", function(opts)
-    local no_count = not opts.count or opts.count < 1
-    local no_name = opts.args == ""
-    if no_count and no_name then
-      get_subject_terminal(request_term_name)
-    elseif no_name then
-      local term = terms.get(opts.count)
-      if not term then return end
-      request_term_name(term)
-    elseif no_count then
-      get_subject_terminal(function(t) set_term_name(opts.args, t) end)
-    else
-      local term = terms.get(opts.count)
-      if not term then return end
-      set_term_name(opts.args, term)
-    end
-  end, { nargs = "?", count = true })
-end
-
 ---Enable the plugin in this Neovim instance. Commands read the merged config at use time.
 function M.setup(user_prefs)
   config.set(user_prefs)
   setup_global_mappings()
   setup_autocommands()
-  setup_commands()
+  require("toggleterm.commands").register(function() return M end)
   for _, term in ipairs(terms.get_all(true)) do
     term:refresh()
   end

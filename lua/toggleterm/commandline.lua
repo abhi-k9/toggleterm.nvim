@@ -18,7 +18,24 @@ function M.parse(args)
   args = args or ""
   while pos <= #args do
     local first, last, key = args:find("([%w_]+)=", pos)
-    if not first then break end
+    if not first and not args:find("%S", pos) then break end
+    if not first or args:sub(pos, first - 1):find("%S") then
+      error("ToggleTerm: expected key=value. Quote values that contain spaces.", 0)
+    end
+    if
+      not ({
+        cmd = true,
+        dir = true,
+        size = true,
+        direction = true,
+        name = true,
+        go_back = true,
+        open = true,
+      })[key]
+    then
+      error("ToggleTerm: unknown option " .. key, 0)
+    end
+    if result[key] ~= nil then error("ToggleTerm: duplicate option " .. key, 0) end
     pos = last + 1
     local quote = args:sub(pos, pos)
     local value
@@ -40,6 +57,9 @@ function M.parse(args)
         table.insert(parts, segment:sub(1, -2) .. quote)
         start = stop + 1
         pos = start
+      end
+      if pos <= #args and not args:sub(pos, pos):match("%s") then
+        error("ToggleTerm: expected a space after " .. key, 0)
       end
       value = fn.expandcmd(table.concat(parts))
     else

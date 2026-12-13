@@ -3,33 +3,39 @@
 Measured on Linux x86-64 with Neovim 0.13.0, a 120 × 42 grid and real
 `/bin/sh` PTYs. Each value is the median of nine fresh headless editors
 per revision, alternating the baseline (`4ad8317`) and this change
-(`8cffd25`) in the same working directory. The same driver ran against
+(`4ff6d61`) in the same working directory. The same driver ran against
 both trees. Treat the results as local observations, especially the
 shortest operations and PTY cleanup. They are not CI thresholds.
 
 ## Results
 
 Each cell shows **baseline → updated**, in microseconds per operation.
-Cold `require("toggleterm")` plus `setup` took **2,332 → 2,467 µs**.
+Cold `require("toggleterm")` plus `setup` took **2,405 → 2,569 µs**.
 This includes command registration and excludes editor startup. The manager
 and argument parser load on demand.
 
 | Operation | 1 job | 8 jobs | 24 jobs |
 | --- | ---: | ---: | ---: |
-| Reopen and hide a split | 103.32 → 84.18 | 105.52 → 66.89 | 91.47 → 68.02 |
-| Look up one ID | 0.004 → 0.005 | 0.030 → 0.024 | 0.030 → 0.031 |
-| List jobs by ID | 0.258 → 0.275 | 1.613 → 0.378 | 4.621 → 0.557 |
-| Open selector and format every row | 4.85 → 8.28 | 10.24 → 8.01 | 9.35 → 7.92 |
-| Repeated resize event, unchanged grid | 13.40 → 3.82 | 12.86 → 4.75 | 17.26 → 4.02 |
-| Shut down one job | 189.50 → 180.25 | 146.80 → 142.73 | 129.04 → 122.30 |
+| Reopen and hide a split | 112.45 → 100.72 | 93.89 → 66.14 | 89.34 → 66.49 |
+| Look up one ID | 0.0046 → 0.0047 | 0.0359 → 0.0243 | 0.0300 → 0.0252 |
+| List jobs by ID | 0.266 → 0.253 | 1.408 → 0.389 | 4.602 → 0.568 |
+| Open selector and format every row | 4.56 → 10.88 | 9.42 → 8.05 | 8.75 → 8.64 |
+| Repeated resize event, unchanged grid | 11.52 → 3.77 | 14.83 → 4.58 | 17.99 → 4.23 |
+| Shut down one job | 192.95 → 210.90 | 167.07 → 151.64 | 134.89 → 122.86 |
 
-The extra status, directory and process identity checks add cost for one
-selector row. Reusing sorted IDs and formatted labels reduces repeated work
-for longer lists. Resize events with unchanged dimensions now skip window
-reconfiguration. Actual grid changes still recompute dimensions.
+The richer selector costs more at one job. The results at 24 jobs are
+close enough to treat selection as unchanged. Reusing sorted IDs reduces
+the cost of repeated lists. Resize events with unchanged dimensions skip
+window reconfiguration. Actual grid changes still recompute dimensions.
+
+Shutdown includes a check for pending input. These shells receive no writes.
+The separate lifecycle test covers immediate shutdown after a channel write.
+Single-job cleanup was slower in this sample and varied across runs.
+For comparison, the [earlier series](https://github.com/abhi-k9/toggleterm.nvim/blob/45974681bb8122c18e3a82470649b4ff04cbe99b/BENCHMARKS.md)
+measured 189.50 → 180.25 µs for single-job cleanup.
 
 After 100 cycles, the median change in Lua heap after full collection was
-40.0 → 40.3 KiB at one job, 9.3 → 3.6 KiB at eight and −0.3 → 0.9 KiB at
+41.1 → 35.9 KiB at one job, 7.9 → 3.1 KiB at eight and 0.1 → 0.5 KiB at
 24. These consecutive phases share an editor, including LuaJIT warmup.
 The driver verifies that every tracked job exits and the registry, windows,
 buffers and per-buffer autocmd counts return to baseline after each phase.

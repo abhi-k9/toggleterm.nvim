@@ -58,7 +58,7 @@ local is_windows = fn.has("win32") == 1
 --- @field _newline? string explicit newline override
 --- @field __state TerminalState
 --- @field _float_overrides table
---- @field _stopping? boolean editor shutdown in progress
+--- @field _stopping? boolean suppress callbacks during deliberate teardown
 --- @field _closing? boolean
 --- @field _origin? number invoking editor window
 --- @field _row? table last rendered picker label
@@ -220,6 +220,9 @@ function Terminal:shutdown()
   local buf = self.bufnr
   self:close()
   -- A close hook can replace the job on this same Lua object.
+  if self.bufnr ~= buf or registry.get(self.id, true) ~= self then return end
+  job.before_wipe(self)
+  -- Polling a channel can run other callbacks. A new job keeps its buffer.
   if self.bufnr ~= buf or registry.get(self.id, true) ~= self then return end
   ui.delete_buf(self)
   registry.remove(self)

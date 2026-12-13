@@ -249,17 +249,26 @@ function M._get_float_config(term, opening)
   local opts = term.float_opts or {}
   local border = opts.border == "curved" and curved or opts.border or "single"
 
-  local width = math.ceil(math.min(vim.o.columns, math.max(80, vim.o.columns - 20)))
-  local height = math.ceil(math.min(vim.o.lines, math.max(20, vim.o.lines - 10)))
-
-  width = config.validate_size("width", M._resolve_size(opts.width, term) or width)
-  height = config.validate_size("height", M._resolve_size(opts.height, term) or height)
-
-  local row = math.ceil(vim.o.lines - height) * 0.5 - 1
-  local col = math.ceil(vim.o.columns - width) * 0.5 - 1
-
-  row = M._resolve_size(opts.row, term) or row
-  col = M._resolve_size(opts.col, term) or col
+  -- Dimensions describe the inner grid. Reserve the border and command
+  -- line before centering, even when explicit sizes exceed the new grid.
+  local frame = border == "none" and 0 or 2
+  local columns, lines = vim.o.columns, vim.o.lines
+  local max_width = math.max(1, columns - frame)
+  local max_height = math.max(1, lines - vim.o.cmdheight - frame)
+  local width = math.min(
+    max_width,
+    config.validate_size("width", M._resolve_size(opts.width, term) or math.max(80, columns - 20))
+  )
+  local height = math.min(
+    max_height,
+    config.validate_size("height", M._resolve_size(opts.height, term) or math.max(20, lines - 10))
+  )
+  local row = M._resolve_size(opts.row, term) or math.floor((max_height - height) / 2)
+  local col = M._resolve_size(opts.col, term) or math.floor((max_width - width) / 2)
+  if not opts.relative or opts.relative == "editor" then
+    row = math.max(0, math.min(row, max_height - height))
+    col = math.max(0, math.min(col, max_width - width))
+  end
 
   return {
     row = row,
@@ -326,9 +335,6 @@ end
 ---@param term Terminal
 local function close_tab(term)
   if not term.window or not api.nvim_win_is_valid(term.window) then return end
-  if #vim.api.nvim_list_tabpages() == 1 then
-    return utils.notify("You cannot close the last tab! This will exit neovim", "error")
-  end
   api.nvim_win_close(term.window, true)
 end
 
@@ -336,7 +342,7 @@ end
 ---@param term Terminal
 local function close_split(term)
   local focused = term:is_focused()
-  local origin = M.get_origin_window()
+  local origin = term._origin or M.get_origin_window()
   if config.persist_size then M.save_window_size(term.direction, term.window) end
   api.nvim_win_close(term.window, true)
   if focused and origin and api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end
@@ -347,6 +353,7 @@ end
 function M.open_float(term)
   local opts = term.float_opts or {}
   local win = api.nvim_open_win(term.bufnr, true, M._get_float_config(term, true))
+  term._grid = { vim.o.columns, vim.o.lines, vim.o.cmdheight }
   term.window = win
   -- Horizontal scrolling in the editor must not shift the terminal viewport.
   utils.wo_setlocal(win, "sidescrolloff", 0)
@@ -357,8 +364,21 @@ end
 
 ---Updates the floating terminal size
 ---@param term Terminal
-function M.update_float(term)
+function M.update_float(term, resize)
   if not term:is_open() then return end
+  local grid = term._grid
+  -- Resize events often arrive in bursts for the same dimensions. Explicit
+  -- renames and setup refreshes always reapply the window configuration.
+  if
+    resize
+    and grid
+    and grid[1] == vim.o.columns
+    and grid[2] == vim.o.lines
+    and grid[3] == vim.o.cmdheight
+  then
+    return
+  end
+  term._grid = { vim.o.columns, vim.o.lines, vim.o.cmdheight }
   utils.wo_setlocal(term.window, "winblend", term.float_opts.winblend)
   vim.api.nvim_win_set_config(term.window, M._get_float_config(term, false))
 end
@@ -367,7 +387,11 @@ end
 ---@param term Terminal
 function M.close(term)
   if not M.term_has_open_win(term) then return end
-  if term:is_split() then
+  -- A project tab can be closed while its terminal tab survives. Leave
+  -- an editor buffer in the final window instead of closing Neovim.
+  if not term:is_float() and #api.nvim_list_tabpages() == 1 and fn.winnr("$") == 1 then
+    api.nvim_win_call(term.window, function() vim.cmd("hide enew") end)
+  elseif term:is_split() then
     close_split(term)
   elseif term:is_tab() then
     close_tab(term)
@@ -381,8 +405,11 @@ end
 ---@param size number?
 function M.resize_split(term, size)
   size = M._resolve_size(M.get_size(size, term.direction), term)
-  config.validate_size("size", size)
-  if config.persist_size and size then M.save_direction_size(term.direction, size) end
+  size = config.validate_size("size", size)
+  if config.persist_size then M.save_direction_size(term.direction, size) end
+  local current = term.direction == "vertical" and api.nvim_win_get_width(0)
+    or api.nvim_win_get_height(0)
+  if size == current then return end
   vim.cmd(split_commands[term.direction].resize .. " " .. size)
 end
 

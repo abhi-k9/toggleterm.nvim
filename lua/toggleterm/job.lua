@@ -14,17 +14,80 @@ local function powershell(shell)
   return shell:lower():find("pwsh") or shell:lower():find("powershell")
 end
 
+-- Resolve the shell once per process. A configuration function can depend
+-- on the current project, so re-evaluating it for writes can change dialects.
 local function shell_command()
   local shell = config.shell
   if type(shell) == "function" then shell = shell() end
   return shell
 end
 
-function M.newline()
-  local shell = shell_command()
+function M.newline(shell)
   if windows then return powershell(shell) and "\r" or "\r\n" end
-  if shell:find("nu", 1, true) then return "\r" end
+  if vim.fs.basename(shell):match("^nu%s") or vim.fs.basename(shell) == "nu" then return "\r" end
   return "\n"
+end
+
+local function executable(path, kind)
+  if not path or path == "" or fn.executable(path) ~= 1 then
+    error(
+      ("ToggleTerm: %s %s is not executable. Check PATH and your terminal configuration."):format(
+        kind,
+        vim.inspect(path)
+      ),
+      0
+    )
+  end
+end
+
+-- Shell commands remain strings so redirects, quoting and builtins work.
+-- An argv list launches an executable directly, without a shell or marker.
+function M.prepare(term)
+  local cmd = term.cmd
+  if type(cmd) == "function" then cmd = cmd() end
+  if type(cmd) == "table" then
+    if not vim.islist(cmd) then error("ToggleTerm: cmd must be a string or argv list", 0) end
+    for _, arg in ipairs(cmd) do
+      vim.validate("argument", arg, "string")
+    end
+    executable(cmd[1], "command")
+    if #cmd == 1 and cmd[1] == vim.o.shell then
+      return cmd[1]:find("%s") and fn.shellescape(cmd[1]) or cmd[1], vim.o.shell
+    end
+    return cmd, vim.o.shell
+  end
+  if cmd ~= nil then
+    if type(cmd) ~= "string" or not cmd:find("%S") then
+      error("ToggleTerm: expected a nonempty command", 0)
+    end
+    return cmd, vim.o.shell
+  end
+  local shell = shell_command()
+  vim.validate("shell", shell, "string")
+  -- On ConPTY a nested cmd.exe /c invocation can consume the command
+  -- marker and return immediately. Launch known interactive shells directly.
+  -- Keep complex command strings under the configured outer shell.
+  if windows then
+    if fn.executable(shell) == 1 then
+      if cmd_exe(shell) then return { shell, "/K" }, shell end
+      if powershell(shell) then return { shell, "-NoExit" }, shell end
+    elseif not shell:find("[\"'&|<>]") then
+      local args = vim.split(vim.trim(shell), "%s+")
+      if powershell(args[1]) or cmd_exe(args[1]) then
+        executable(args[1], "shell")
+        return args, shell
+      end
+    end
+  end
+  if fn.executable(shell) == 1 then
+    -- An executable path can itself contain whitespace or shell metacharacters.
+    -- Keep a marked command for the default shell. Neovim automatically
+    -- deletes plain &shell buffers on a clean exit, even for retained jobs.
+    return shell:find("%s") and fn.shellescape(shell) or shell, shell
+  end
+  local program = shell:match('^"([^"]+)"') or shell:match("^'([^']+)'") or shell:match("^%s*(%S+)")
+  executable(program, "shell")
+  return shell, shell
 end
 
 ---Resolve paths before switching windows. Only the git_dir sentinel permits
@@ -47,8 +110,7 @@ function M.resolve_dir(dir)
   return vim.fs.normalize(fn.fnamemodify(path, ":p"), { expand_env = false })
 end
 
-function M.change_dir(dir)
-  local shell = shell_command()
+function M.change_dir(dir, shell)
   local cmd = "cd " .. fn.shellescape(dir)
   if powershell(shell) then
     cmd = "Set-Location -LiteralPath '" .. dir:gsub("'", "''") .. "'"
@@ -59,14 +121,19 @@ function M.change_dir(dir)
 end
 
 ---@param term Terminal
-function M.start(term)
+function M.start(term, command, shell)
   local buf = term.bufnr
-  local function owns(job) return term.bufnr == buf and term.job_id == job end
+  local function owns(job)
+    return term.bufnr == buf and term.job_id == job and registry.get(term.id, true) == term
+  end
 
   local function on_exit(job, code, event)
-    if not owns(job) then return end
+    if term._stopping or not owns(job) then return end
     term.exit_code = code
-    if term.on_exit then term:on_exit(job, code, event) end
+    if term.on_exit then
+      local ok, err = pcall(term.on_exit, term, job, code, event)
+      if not ok then utils.notify("on_exit failed: " .. tostring(err), "error") end
+    end
     -- Hooks can immediately restart the same object.
     if not owns(job) then return end
     if term.close_on_exit == true or (term.close_on_exit == "on_success" and code == 0) then
@@ -83,7 +150,7 @@ function M.start(term)
   local function output(handler)
     if not term.auto_scroll and not handler then return end
     return function(job, data, event)
-      if not owns(job) then return end
+      if term._stopping or not owns(job) then return end
       if term.auto_scroll and not pending and term:is_open() then
         pending = true
         vim.schedule(function()
@@ -95,17 +162,21 @@ function M.start(term)
     end
   end
 
-  -- Neovim embeds this command in term:// names. The shell comment lets
-  -- TermOpen identify the object registered just before jobstart().
+  -- Set metadata before TermOpen fires. A foreign terminal with a similar
+  -- command line must never gain ownership of a managed job.
   registry.add(term)
-  local cmd = term.cmd or shell_command()
-  if type(cmd) == "function" then cmd = cmd() end
-  local sep = cmd_exe(vim.o.shell) and "::" or "#"
-  term.name = cmd .. (sep == "::" and "&" or ";") .. sep .. constants.FILETYPE .. sep .. term.id
+  vim.b[buf].toggle_number = term.id
+  term._shell = shell
+  term.newline_chr = term._newline or M.newline(shell)
+  term.name = type(command) == "table" and command[1] or command
+  if type(command) == "string" then
+    local sep = cmd_exe(vim.o.shell) and "::" or "#"
+    command = command .. (sep == "::" and "&" or ";") .. sep .. constants.FILETYPE .. sep .. term.id
+  end
   term.exit_code = nil
   term.job_id = nil
   local function launch()
-    local id = fn.jobstart(term.name, {
+    local id = fn.jobstart(command, {
       term = true,
       cwd = term.dir,
       env = term.env,
@@ -114,10 +185,34 @@ function M.start(term)
       on_stderr = output(term.on_stderr),
       on_exit = on_exit,
     })
-    if id <= 0 then error("ToggleTerm: unable to start " .. cmd, 0) end
+    if id <= 0 then
+      error(
+        "ToggleTerm: unable to start " .. term.name .. ". Check PATH and the working directory.",
+        0
+      )
+    end
     term.job_id = id
   end
   api.nvim_buf_call(buf, launch)
+end
+
+-- Give the editor one bounded opportunity to reap our PTYs before it exits.
+-- Never infer ownership from a PID, terminal name, filetype or window alone.
+function M.stop_owned()
+  local jobs = {}
+  for _, term in ipairs(registry.get_all(true)) do
+    if
+      term.exit_code == nil
+      and term.job_id
+      and api.nvim_buf_is_valid(term.bufnr)
+      and vim.bo[term.bufnr].channel == term.job_id
+      and vim.b[term.bufnr].toggle_number == term.id
+    then
+      term._stopping = true
+      if pcall(fn.jobstop, term.job_id) then jobs[#jobs + 1] = term.job_id end
+    end
+  end
+  if #jobs > 0 then fn.jobwait(jobs, 250) end
 end
 
 function M.assert_running(term)
@@ -127,7 +222,11 @@ function M.assert_running(term)
       0
     )
   end
-  if not term.job_id then
+  if
+    not term.job_id
+    or registry.get(term.id, true) ~= term
+    or not api.nvim_buf_is_valid(term.bufnr)
+  then
     error("ToggleTerm: open or spawn the terminal before sending input", 0)
   end
 end

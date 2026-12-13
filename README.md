@@ -93,6 +93,32 @@ now raise an error, so check any paths generated in your configuration.
 
 For command help inside Neovim, use `:help :ToggleTerm` or `:help :TermExec`.
 
+### Count-aware lazy loading
+
+With lazy.nvim, use the following spec if you want the plugin to load on
+the first command. It registers each command with its real count, range,
+bang and completion rules. For example, `:42TermFocus` works on a one-line
+buffer. No terminal starts during registration.
+
+```lua
+{
+  "abhi-k9/toggleterm.nvim",
+  branch = "main",
+  lazy = true,
+  opts = {},
+  init = function(plugin)
+    dofile(plugin.dir .. "/lua/toggleterm/commands.lua").register(function()
+      require("lazy").load({ plugins = { plugin.name } })
+      return require("toggleterm")
+    end)
+  end,
+}
+```
+
+Use a single registration mechanism. Omit lazy.nvim's generic `cmd` list
+when using this entry point. Other loaders can call the same `register(load)`
+function with a callback that initializes Toggleterm and returns its Lua API.
+
 ## Setup
 
 The commands work with `setup()` and no options. To add a toggle key, pass
@@ -219,7 +245,7 @@ windows. Otherwise it opens every listed terminal in that scope. Use plain
 ```
 -->
 
-Run a shell command in a numbered terminal. Quote values that contain spaces.
+Run a shell command in a numbered terminal. Quote values that contain spaces. Unknown, duplicate or partially quoted options fail before execution.
 
 ```vim
 :2TermExec cmd="git status" dir=git_dir
@@ -253,7 +279,9 @@ Use `open=0` to send a command in the background. A new terminal starts without 
 Use `:2TermRestart` to replace terminal 2's retained output with a fresh run
 of its original process. The ID and visibility stay the same. A shell starts
 a fresh session. Commands previously typed into it are never replayed.
-Save any output you need before restarting. A live job cannot be restarted
+Save any output you need before restarting. A synchronous launch failure
+keeps the original log, window and exit status. A new process that successfully
+starts and then exits has its own output and exit policy. A live job cannot be restarted
 this way. With no count the command uses the focused terminal or the last
 visited listed terminal in scope.
 
@@ -285,10 +313,45 @@ and `name` arguments work the same as in `ToggleTerm`.
 ```
 -->
 
-This command uses `vim.ui.select` to allow a user to select a terminal to open
-or to focus it if it's already open. This can be useful if you have a lot of
-terminals and want to open a specific one. Use `:TermSelect!` to include custom
-terminals marked `hidden = true`.
+`:TermSelect` focuses a listed terminal. Rows show the ID, name, shell or
+command, running or exit status, window visibility and last known directory.
+`:TermSelect!` includes hidden helpers. A hidden window can still have a
+running shell. A helper is a terminal registered with `hidden = true`.
+
+```text
+#2  build  [shell, running, shown]  /work/app
+#5  tests  [command, exit 7, hidden]  /work/app/lib
+```
+
+Use `:TermSelect .` for the current directory or `:TermSelect git_dir` for
+the current worktree. A directory argument includes descendants and groups
+matching jobs by directory, then ID. For example, `:TermSelect /work/app`
+includes `/work/app/lib` and excludes `/work/apple`. A project selection
+preserves the existing shell directory even with `autochdir` enabled.
+Toggleterm knows the directory at launch and changes it sent via
+`term:change_dir()`. A manual `cd` inside a running program is invisible to
+the picker. The default list remains ordered by ID within your configured scope.
+
+### TermManage and TermHide
+
+<!-- panvimdoc-include-comment
+```vimdoc
+*:TermManage*
+*:TermHide*
+```
+-->
+
+`:TermManage` opens the same picker followed by an action menu. Focus or
+rename a terminal, hide a visible window, or restart an exited job after
+confirming replacement of its output. It accepts the same directory and `!`
+as `:TermSelect`. Both use `vim.ui.select`, so the stock keyboard interface
+works without a separate picker. Cancel any prompt to leave the job alone.
+An action waiting on an old job is ignored after a restart or ID reuse.
+
+`:2TermHide` closes terminal 2's window and keeps the job or output.
+`:TermHide` targets the focused terminal or last listed focus. In terminal
+input mode, press `Ctrl-\` then `Ctrl-N` before entering a command.
+`:2ToggleTermSetName build` renames a terminal directly.
 
 ### TermFocus, TermNext and TermPrev
 
@@ -414,6 +477,10 @@ require'toggleterm'.setup{
 ```
 -->
 
+To preserve the native `Ctrl-\` prefix, set `terminal_mappings = false` when
+you use that key to toggle from Normal mode. Mapping a single Escape can
+intercept input meant for a TUI. Limit such a mapping to the shells that need it.
+
 Use `wincmd` in Terminal mode mappings so `persist_mode` can remember the mode
 when you switch windows. Install the mappings on ToggleTerm buffers with a
 `FileType` autocommand.
@@ -460,6 +527,9 @@ sent literally without Ex filename substitution.
   terminal in scope. `new(size, dir, direction, name)` uses the first free ID.
 - `focus(id)` opens or focuses a terminal. `next(include_hidden)` and
   `prev(include_hidden)` cycle through terminals. `restart(id)` returns the restarted terminal.
+- `select({ project = "/work/app", include_hidden = true, manage = true })`
+  lists matching jobs and offers actions. Omit any options you do not need.
+  `hide(id)` hides the window. `rename(id, name)` prompts for omitted values.
 - `send_lines_to_terminal(kind, trim_spaces, args)` reads `single_line`,
   `visual_lines`, `visual_selection` or an operator type (`line`, `char`, `block`).
   Use `{ args = "2" }` for ID 2. The default trims each line.
@@ -497,6 +567,14 @@ terminal. Use `cmd` for the process to launch (it defaults to the configured
 shell), `dir` for its working directory, and `display_name` for its picker
 label. Per-terminal overrides include `direction`, `float_opts`, `highlights`,
 `env`, `clear_env`, `auto_scroll`, `close_on_exit` and the lifecycle callbacks.
+
+Use a list such as `cmd = { "git", "status", "--short" }` to run a
+program directly with literal arguments. A string such as `cmd = "git status | less"`
+uses the editor shell, including its quoting and redirection. A command
+function can return either form. The shell resolver runs once per new shell.
+An invalid executable in an argument list or a missing configured shell
+fails before a window opens. A command invoked inside a shell can instead
+exit with an error. Use `close_on_exit = "on_success"` to inspect it.
 
 #### Custom terminal usage
 
@@ -623,10 +701,11 @@ Run `:2ToggleTerm` to open a second split beside the first. With the example
 
 ## Roadmap
 
+See the [benchmark results](BENCHMARKS.md) for reproducible timing and cleanup checks.
+
 The fork focuses on persistent terminal sessions, reliable shell integration
 and predictable layouts. Areas for future work include mixed split directions,
-more Windows shell integration tests and restoring sessions across editor
-restarts. Include your Neovim version, shell, minimal setup and reproduction
+additional Windows shell configurations and restoring more terminal layouts across editor restarts. Include your Neovim version, shell, minimal setup and reproduction
 steps when reporting issues.
 
 <!-- panvimdoc-ignore-start -->

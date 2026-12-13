@@ -32,7 +32,7 @@ local is_windows = fn.has("win32") == 1
 --- @field env? table<string, string> variables passed to the terminal process
 --- @field clear_env? boolean start with a clean job environment
 --- @field newline_chr? string line ending appended when writing to the job
---- @field cmd? string|fun():string a custom command to run
+--- @field cmd? string|string[]|fun():string|string[] a custom command to run
 --- @field direction? TerminalDirection the layout style for the terminal
 --- @field id number?
 --- @field highlights table<string, table<string, string>>?
@@ -53,10 +53,16 @@ local is_windows = fn.has("win32") == 1
 --- @field window? number last window handle (use is_open() to check ownership)
 --- @field exit_code integer? exit status once the job finishes
 --- @field job_id? number channel returned by jobstart()
---- @field name? string command with the terminal ID marker
+--- @field name? string resolved command for display
+--- @field _shell string dialect used by the running process
+--- @field _newline? string explicit newline override
 --- @field __state TerminalState
 --- @field _float_overrides table
+--- @field _stopping? boolean editor shutdown in progress
 --- @field _closing? boolean
+--- @field _origin? number invoking editor window
+--- @field _row? table last rendered picker label
+--- @field _grid? integer[] last applied editor dimensions
 --- @field _numbers? table original number options for the current terminal window
 --- @field _highlights? table cached highlight groups for this terminal
 local Terminal = {}
@@ -108,7 +114,7 @@ function Terminal:new(term)
   if existing then return existing end
   local conf = config.get()
   self.__index = self
-  term.newline_chr = term.newline_chr or job.newline()
+  term._newline = term.newline_chr
   term.direction = term.direction or conf.direction
   term.id = id or M.next_id()
   term._float_overrides = vim.deepcopy(term.float_opts or {})
@@ -162,8 +168,16 @@ function Terminal:set_mode(m)
   if command then
     -- BufEnter can run during a window switch. Recheck focus when Neovim is ready
     -- to apply the mode, since another window may have become current meanwhile.
+    local buf, win = self.bufnr, self.window
     vim.schedule(function()
-      if self:is_focused() and self.exit_code == nil then vim.cmd(command) end
+      if
+        self.bufnr == buf
+        and self.window == win
+        and self:is_focused()
+        and self.exit_code == nil
+      then
+        vim.cmd(command)
+      end
     end)
   end
 end
@@ -179,18 +193,17 @@ function Terminal:persist_mode()
   self.__state.mode = m
 end
 
-function Terminal:_display_name()
-  return self.display_name or (self.name or ""):gsub("[;&][#:]+toggleterm[#:]+%d+$", "")
-end
+function Terminal:_display_name() return self.display_name or self.name or "terminal" end
 
 ---Hide the window and keep the buffer and running job available for reopening.
 function Terminal:close()
   -- Closing a float raises WinLeave, which can synchronously call close again.
   if self._closing or not self:is_open() then return end
+  local buf, win = self.bufnr, self.window
   self._closing = true
   local ok, err = pcall(function()
     if self.on_close then self:on_close() end
-    if not self:is_open() then return end
+    if self.bufnr ~= buf or self.window ~= win or not self:is_open() then return end
     local focused = self:is_focused()
     ui.close(self)
     if focused then
@@ -204,21 +217,62 @@ end
 
 ---Close the window, wipe its buffer and release the ID.
 function Terminal:shutdown()
+  local buf = self.bufnr
   self:close()
+  -- A close hook can replace the job on this same Lua object.
+  if self.bufnr ~= buf or registry.get(self.id, true) ~= self then return end
   ui.delete_buf(self)
   registry.remove(self)
 end
 
----Replace retained output with a fresh job. Never interrupt a running shell.
+---Stage the new PTY before releasing the old log. A failing command
+---resolver, jobstart or buffer attachment leaves the original job selectable.
 function Terminal:restart()
-  if self.exit_code == nil then error("ToggleTerm: only exited jobs can restart", 0) end
-  self.dir = job.resolve_dir(self.dir)
+  if self.exit_code == nil then
+    error("ToggleTerm: only exited jobs can restart. Use :TermNew for another shell.", 0)
+  end
+  if registry.get(self.id, true) ~= self then
+    error("ToggleTerm: this terminal has been removed", 0)
+  end
+  job.resolve_dir(self.dir)
+  local command, shell = job.prepare(self)
   local visible = self:is_open()
-  self:shutdown()
-  if visible then
-    self:open()
-  else
-    self:spawn()
+  local old = {
+    bufnr = self.bufnr,
+    job_id = self.job_id,
+    exit_code = self.exit_code,
+    name = self.name,
+    _shell = self._shell,
+    newline_chr = self.newline_chr,
+  }
+  local buf = ui.create_buf()
+  self.bufnr = buf
+  local ok, err = pcall(function()
+    job.start(self, command, shell)
+    attach_buffer(self)
+    if visible then
+      if
+        not api.nvim_win_is_valid(self.window) or api.nvim_win_get_buf(self.window) ~= old.bufnr
+      then
+        error("ToggleTerm: the output window changed during restart")
+      end
+      api.nvim_win_set_buf(self.window, buf)
+    end
+  end)
+  if not ok then
+    for key, value in pairs(old) do
+      self[key] = value
+    end
+    if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
+    error(err, 0)
+  end
+  if api.nvim_buf_is_valid(old.bufnr) then api.nvim_buf_delete(old.bufnr, { force = true }) end
+  if self.on_create then self:on_create() end
+  if visible and self:is_open() then
+    self:__set_win_options()
+    ui.set_winbar(self)
+    ui.hl_term(self)
+    if self.on_open then self:on_open() end
   end
   return self
 end
@@ -272,7 +326,7 @@ end
 function Terminal:change_dir(dir, go_back)
   dir = job.resolve_dir(dir)
   if self.dir == dir then return end
-  self:send(job.change_dir(dir), go_back)
+  self:send(job.change_dir(dir, self._shell), go_back)
   self.dir = dir
 end
 
@@ -289,8 +343,21 @@ end
 
 -- Session restoration may recreate a marked terminal before we see its job.
 function Terminal:__resurrect()
+  self._shell = vim.o.shell
+  self.newline_chr = job.newline(self._shell)
   registry.add(self)
   attach_buffer(self)
+  -- The session started this job, so jobstart callbacks are unavailable.
+  api.nvim_create_autocmd("TermClose", {
+    buffer = self.bufnr,
+    group = AUGROUP,
+    once = true,
+    callback = function(ev)
+      if self.bufnr == ev.buf and registry.get(self.id, true) == self then
+        self.exit_code = vim.v.event.status
+      end
+    end,
+  })
   if self:is_split() then ui.resize_split(self) end
   self:refresh()
 end
@@ -308,8 +375,9 @@ end
 
 function Terminal:__set_ft_options()
   local buf = vim.bo[self.bufnr]
-  buf.filetype = constants.FILETYPE
-  buf.buflisted = false
+  -- Avoid rerunning every FileType hook during repeated hide/show cycles.
+  if buf.filetype ~= constants.FILETYPE then buf.filetype = constants.FILETYPE end
+  if buf.buflisted then buf.buflisted = false end
 end
 
 function Terminal:__set_win_options()
@@ -342,12 +410,14 @@ end
 
 -- Only clean up resources allocated for this attempt. In particular, never
 -- wipe an existing job when reattaching it to a window fails.
-local function start(term, show, size, previous)
+local function start(term, show, size, previous, keep_dir)
   local origin = api.nvim_get_current_win()
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
-  local cwd = fn.getcwd()
+  local cwd = config.autochdir and not fresh and fn.getcwd() or nil
+  local command, shell
   if fresh then
     term.dir = job.resolve_dir(term.dir)
+    command, shell = job.prepare(term)
     term.bufnr = ui.create_buf()
   end
   local owner = ui.scope_tabpage() or api.nvim_get_current_tabpage()
@@ -356,6 +426,7 @@ local function start(term, show, size, previous)
   end
   local ok, err = pcall(function()
     if show then
+      term._origin = origin
       ui.set_origin_window()
       if term:is_split() then
         ui.open_split(size, term, previous)
@@ -366,9 +437,15 @@ local function start(term, show, size, previous)
       end
     end
     if fresh then
-      job.start(term)
+      job.start(term, command, shell)
       attach_buffer(term)
-    elseif config.autochdir and term.dir ~= cwd and term.exit_code == nil then
+    elseif
+      not keep_dir
+      and config.autochdir
+      and term.dir ~= cwd
+      and term.exit_code == nil
+      and not term.cmd
+    then
       term:change_dir(cwd)
     end
   end)
@@ -403,12 +480,15 @@ end
 ---@param size? number
 ---@param direction? TerminalDirection
 ---@param previous? Terminal preceding split during group restoration
-function Terminal:open(size, direction, previous)
-  config.validate({ size = size, direction = direction })
+---@param keep_dir? boolean preserve cwd when selecting across projects
+function Terminal:open(size, direction, previous, keep_dir)
+  if size ~= nil or direction ~= nil then
+    config.validate({ size = size, direction = direction })
+  end
   if self:is_open() then return self:focus() end
   self.window = nil
   if direction then self.direction = direction end
-  start(self, true, size, previous)
+  start(self, true, size, previous, keep_dir)
 end
 
 ---Open if closed and close if opened
@@ -430,7 +510,13 @@ end
 --- @return number?
 --- @return Terminal?
 function M.identify(name)
-  name = name or api.nvim_buf_get_name(api.nvim_get_current_buf())
+  if not name then
+    local buf = api.nvim_get_current_buf()
+    local id = vim.b[buf].toggle_number
+    local term = M.get(id, true)
+    if term and term.bufnr == buf then return id, term end
+    return nil, nil
+  end
   local id = tonumber(name:match("#toggleterm#(%d+)$") or name:match("::toggleterm::(%d+)$") or "")
   return id, M.get(id, true)
 end

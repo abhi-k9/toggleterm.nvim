@@ -284,7 +284,7 @@ function Terminal:scroll_bottom()
   if self:is_open() then api.nvim_win_call(self.window, ui.scroll_to_bottom) end
 end
 
-function Terminal:is_focused() return self.window == api.nvim_get_current_win() and self:is_open() end
+function Terminal:is_focused() return self:is_open() and self.window == api.nvim_get_current_win() end
 
 function Terminal:focus()
   if ui.term_has_open_win(self) then api.nvim_set_current_win(self.window) end

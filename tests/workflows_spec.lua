@@ -61,6 +61,22 @@ describe("Terminal workflows", function()
     end)
   end
 
+  it("reuses a surviving view when the tracked split is closed externally", function()
+    local editor = api.nvim_get_current_win()
+    local term = Terminal:new():toggle()
+    local tracked, job = term.window, term.job_id
+    vim.cmd("split")
+    local remaining = api.nvim_get_current_win()
+    api.nvim_win_close(tracked, true)
+    api.nvim_set_current_win(editor)
+    assert.is_true(term:is_open())
+    assert.equals(editor, api.nvim_get_current_win())
+    term:open()
+    assert.equals(remaining, api.nvim_get_current_win())
+    assert.same({ remaining }, fn.win_findbuf(term.bufnr))
+    assert.equals(job, term.job_id)
+  end)
+
   it("keeps a reused editor split and focus when its old job exits", function()
     local term = Terminal:new():toggle()
     local win = term.window

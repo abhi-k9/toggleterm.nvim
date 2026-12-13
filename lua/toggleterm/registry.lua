@@ -60,9 +60,18 @@ function M.get_terminal_view() return state().toggleterm_view or { terminals = {
 
 -- A reused editor split can have a perfectly valid handle and a different buffer.
 function M.owns_window(term)
-  return term.window ~= nil
-    and api.nvim_win_is_valid(term.window)
-    and api.nvim_win_get_buf(term.window) == term.bufnr
+  if not term.window then return false end
+  if api.nvim_win_is_valid(term.window) then
+    return api.nvim_win_get_buf(term.window) == term.bufnr
+  end
+  -- Closing the tracked split while a duplicate is current doesn't fire
+  -- BufEnter for the survivor. Recover once per lost handle. Cache a miss
+  -- too, so subsequent output from a hidden shell never scans windows.
+  if term.bufnr and api.nvim_buf_is_valid(term.bufnr) and terminals[term.id] == term then
+    term.window = vim.fn.win_findbuf(term.bufnr)[1]
+    return term.window ~= nil
+  end
+  return false
 end
 
 ---IDs may have holes after a wipe. Reserve a number only at process startup.

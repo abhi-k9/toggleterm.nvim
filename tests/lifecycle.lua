@@ -1,7 +1,30 @@
 -- Standalone PTY tests for Windows, macOS and Linux. The same executable
 -- plays the child so no shell quoting or extra test dependency is required.
 local api, fn, uv = vim.api, vim.fn, vim.uv
-if arg[1] == "child" then
+if fn.has("win32") == 1 and not vim.g.lifecycle_attached and arg[1] ~= "child" then
+  -- Exercise ConPTY in an attached editor as it is used by a real client.
+  local editor = fn.jobstart(
+    { vim.v.progpath, "--embed", "--headless", "-u", "NONE", "-i", "NONE" },
+    { rpc = true }
+  )
+  vim.rpcrequest(editor, "nvim_ui_attach", 112, 36, { rgb = true })
+  local ok, result = pcall(
+    vim.rpcrequest,
+    editor,
+    "nvim_exec_lua",
+    [[
+    vim.g.lifecycle_attached=true
+    return dofile("tests/lifecycle.lua")
+  ]],
+    {}
+  )
+  vim.rpcnotify(editor, "nvim_command", "qa!")
+  fn.jobwait({ editor }, 5000)
+  assert(ok, vim.inspect(result))
+  print("Windows lifecycle passed", vim.inspect(result))
+  return
+end
+if arg and arg[1] == "child" then
   local marker = arg[2]
   fn.writefile({ tostring(fn.getpid()), uv.cwd() }, marker)
   print("worker ready")
@@ -36,6 +59,7 @@ end
 local function visible_text(term)
   return table.concat(api.nvim_buf_get_lines(term.bufnr, 0, -1, false), "\n")
 end
+local tested = {}
 local function test()
   local editor = api.nvim_get_current_win()
   local buffers = #api.nvim_list_bufs()
@@ -68,6 +92,14 @@ local function test()
               .. tostring(term.exit_code)
               .. " "
               .. visible_text(term)
+              .. vim.inspect({
+                buf = term.bufnr,
+                cwd = term.dir,
+                job = fn.jobwait({ term.job_id }, 0),
+                shell = vim.o.shell,
+                opts = api.nvim_get_chan_info(term.job_id),
+                msgs = vim.fn.execute("messages"),
+              })
           )
         end
       end
@@ -97,6 +129,7 @@ local function test()
       wait_for(function() return term.exit_code ~= nil end, "no exit from " .. shell)
       assert(terms.get(term.id) == term and term:is_open(), shell)
       term:shutdown()
+      tested[#tested + 1] = shell
       print("shell passed", shell)
     else
       assert(fn.has("win32") == 0, "missing Windows shell: " .. shell)
@@ -187,3 +220,4 @@ end
 fn.delete(tmp, "rf")
 assert(ok, err)
 print("terminal lifecycle passed")
+return tested

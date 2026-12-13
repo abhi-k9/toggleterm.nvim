@@ -64,6 +64,21 @@ function M.prepare(term)
   end
   local shell = shell_command()
   vim.validate("shell", shell, "string")
+  -- On ConPTY a nested cmd.exe /c invocation can consume the command
+  -- marker and return immediately. Launch known interactive shells directly.
+  -- Keep complex command strings under the configured outer shell.
+  if windows then
+    if fn.executable(shell) == 1 then
+      if cmd_exe(shell) then return { shell, "/K" }, shell end
+      if powershell(shell) then return { shell, "-NoExit" }, shell end
+    elseif not shell:find("[\"'&|<>]") then
+      local args = vim.split(vim.trim(shell), "%s+")
+      if powershell(args[1]) or cmd_exe(args[1]) then
+        executable(args[1], "shell")
+        return args, shell
+      end
+    end
+  end
   if fn.executable(shell) == 1 then
     -- An executable path can itself contain whitespace or shell metacharacters.
     -- Keep a marked command for the default shell. Neovim automatically

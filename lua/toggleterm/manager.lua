@@ -49,12 +49,39 @@ end
 
 ---Keep rows searchable even with a provider that displays plain text only.
 function M.format(term)
+  -- Large pickers may request the same label for every keystroke. Hold
+  -- one row per live object and recheck each field that contributes to it.
+  local shown = term:is_open()
+  local name = term:_display_name()
+  local memo = term._row
+  if
+    memo
+    and memo.shown == shown
+    and memo.name == name
+    and memo.id == term.id
+    and memo.dir == term.dir
+    and memo.hidden == term.hidden
+    and memo.cmd == term.cmd
+    and memo.exit == term.exit_code
+  then
+    return memo.text
+  end
   local status = term.exit_code ~= nil and ("exit " .. term.exit_code) or "running"
   local kind = term.hidden and "helper" or (term.cmd and "command" or "shell")
-  local visibility = term:is_open() and "shown" or "hidden"
+  local visibility = shown and "shown" or "hidden"
   local row = ("#%d  %s  [%s, %s, %s]  %s")
-    :format(term.id, term:_display_name(), kind, status, visibility, term.dir)
+    :format(term.id, name, kind, status, visibility, term.dir)
     :gsub("[\r\n\t]", " ")
+  term._row = {
+    text = row,
+    shown = shown,
+    name = name,
+    id = term.id,
+    dir = term.dir,
+    hidden = term.hidden,
+    cmd = term.cmd,
+    exit = term.exit_code,
+  }
   return row
 end
 
@@ -64,13 +91,19 @@ local function choose(opts, prompt, action)
     local where = opts.project and (" under " .. opts.project) or " in this scope"
     return utils.notify("No terminals" .. where .. ". Use :TermNew to start a shell.", "info")
   end
-  local actions = {}
+  -- One snapshot per menu. Store channel identities instead of allocating
+  -- callback closures for every row, including rows that are never selected.
+  local channels = {}
   for _, item in ipairs(items) do
-    actions[item] = guard(item, function() action(item) end)
+    channels[item] = item.job_id
   end
   vim.ui.select(items, { prompt = prompt, format_item = M.format }, function(item, index)
     item = item or items[index]
-    if item and actions[item] then actions[item]() end
+    if not item then return end
+    if registry.get(item.id, true) ~= item or channels[item] ~= item.job_id then
+      return utils.notify("Terminal changed. Reopen :TermSelect to choose a current job.", "warn")
+    end
+    action(item)
   end)
 end
 

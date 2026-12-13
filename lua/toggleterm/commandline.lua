@@ -4,6 +4,8 @@ local fn = vim.fn
 local config = require("toggleterm.config")
 
 local M = {}
+local keys =
+  { cmd = true, dir = true, size = true, direction = true, name = true, go_back = true, open = true }
 
 ---@class ParsedArgs: ExecOptions
 ---@field cmd? string
@@ -22,19 +24,7 @@ function M.parse(args)
     if not first or args:sub(pos, first - 1):find("%S") then
       error("ToggleTerm: expected key=value. Quote values that contain spaces.", 0)
     end
-    if
-      not ({
-        cmd = true,
-        dir = true,
-        size = true,
-        direction = true,
-        name = true,
-        go_back = true,
-        open = true,
-      })[key]
-    then
-      error("ToggleTerm: unknown option " .. key, 0)
-    end
+    if not keys[key] then error("ToggleTerm: unknown option " .. key, 0) end
     if result[key] ~= nil then error("ToggleTerm: duplicate option " .. key, 0) end
     pos = last + 1
     local quote = args:sub(pos, pos)

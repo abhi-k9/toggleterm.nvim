@@ -10,7 +10,6 @@ local utils = require("toggleterm.utils")
 local constants = require("toggleterm.constants")
 local config = require("toggleterm.config")
 local ui = require("toggleterm.ui")
-local commandline = require("toggleterm.commandline")
 local job = require("toggleterm.job")
 local terms = require("toggleterm.terminal")
 
@@ -140,7 +139,7 @@ local function validate_options(opts)
 end
 
 function M.exec_command(args, count)
-  local opts = commandline.parse(args)
+  local opts = require("toggleterm.commandline").parse(args)
   if not opts.cmd or opts.cmd == "" then error("TermExec requires cmd='command'", 0) end
   opts.id = count
   M.exec(opts.cmd, opts)
@@ -212,7 +211,7 @@ end
 function M.new_command(args) M.toggle_command(args, terms.next_id()) end
 
 function M.toggle_command(args, count)
-  local opts = commandline.parse(args)
+  local opts = require("toggleterm.commandline").parse(args)
   M.toggle(count, opts.size, opts.dir, opts.direction, opts.name)
 end
 
@@ -330,7 +329,7 @@ local function setup_autocommands()
     group = AUGROUP,
     callback = function()
       for _, term in ipairs(terms.get_all(true)) do
-        if term:is_float() and term:is_open() then ui.update_float(term) end
+        if term:is_float() then ui.update_float(term, true) end
       end
     end,
   })

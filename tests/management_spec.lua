@@ -123,4 +123,56 @@ describe("Terminal management", function()
     end
     assert.equals(0, #terms.get_all(true))
   end)
+
+  it("clamps floating geometry and reflows after the grid changes", function()
+    local lines, columns = vim.o.lines, vim.o.columns
+    local ok, err = pcall(function()
+      vim.o.lines, vim.o.columns = 10, 30
+      local t = Terminal
+        :new({ direction = "float", float_opts = { width = 90, height = 50, row = -3, col = 120 } })
+        :toggle()
+      local layout = api.nvim_win_get_config(t.window)
+      assert.equals(0, layout.col)
+      assert.equals(0, layout.row)
+      assert.is_true(layout.width <= 28 and layout.height <= 8)
+      vim.o.columns = 52
+      api.nvim_exec_autocmds("VimResized", {})
+      assert.equals(50, api.nvim_win_get_width(t.window))
+    end)
+    vim.o.lines, vim.o.columns = lines, columns
+    assert(ok, err)
+  end)
+
+  it("returns independent ID snapshots and refreshes all row metadata", function()
+    local term = Terminal:new({ id = 7 }):toggle()
+    local format = require("toggleterm.manager").format
+    assert.matches("shown", format(term))
+    term:close()
+    tt.rename(7, "build")
+    assert.matches("build", format(term))
+    assert.matches("hidden", format(term))
+    local snapshot = terms.get_all()
+    snapshot[1] = nil
+    assert.equals(term, terms.get_all()[1])
+    local earlier = Terminal:new({ id = 2 }):toggle()
+    assert.equals(earlier, terms.get_all()[1])
+    earlier:shutdown()
+    assert.equals(term, terms.get_all()[1])
+  end)
+
+  it("does not repeat FileType hooks on reopen", function()
+    local count = 0
+    local hook = api.nvim_create_autocmd(
+      "FileType",
+      { pattern = "toggleterm", callback = function() count = count + 1 end }
+    )
+    local t = Terminal:new():toggle()
+    local initial = count
+    for _ = 1, 20 do
+      t:close()
+      t:open()
+    end
+    api.nvim_del_autocmd(hook)
+    assert.equals(initial, count)
+  end)
 end)

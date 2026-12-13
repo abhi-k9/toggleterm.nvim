@@ -60,6 +60,9 @@ local is_windows = fn.has("win32") == 1
 --- @field _float_overrides table
 --- @field _stopping? boolean editor shutdown in progress
 --- @field _closing? boolean
+--- @field _origin? number invoking editor window
+--- @field _row? table last rendered picker label
+--- @field _grid? integer[] last applied editor dimensions
 --- @field _numbers? table original number options for the current terminal window
 --- @field _highlights? table cached highlight groups for this terminal
 local Terminal = {}
@@ -372,8 +375,9 @@ end
 
 function Terminal:__set_ft_options()
   local buf = vim.bo[self.bufnr]
-  buf.filetype = constants.FILETYPE
-  buf.buflisted = false
+  -- Avoid rerunning every FileType hook during repeated hide/show cycles.
+  if buf.filetype ~= constants.FILETYPE then buf.filetype = constants.FILETYPE end
+  if buf.buflisted then buf.buflisted = false end
 end
 
 function Terminal:__set_win_options()
@@ -409,7 +413,7 @@ end
 local function start(term, show, size, previous, keep_dir)
   local origin = api.nvim_get_current_win()
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
-  local cwd = fn.getcwd()
+  local cwd = config.autochdir and not fresh and fn.getcwd() or nil
   local command, shell
   if fresh then
     term.dir = job.resolve_dir(term.dir)
@@ -422,6 +426,7 @@ local function start(term, show, size, previous, keep_dir)
   end
   local ok, err = pcall(function()
     if show then
+      term._origin = origin
       ui.set_origin_window()
       if term:is_split() then
         ui.open_split(size, term, previous)
@@ -477,7 +482,9 @@ end
 ---@param previous? Terminal preceding split during group restoration
 ---@param keep_dir? boolean preserve cwd when selecting across projects
 function Terminal:open(size, direction, previous, keep_dir)
-  config.validate({ size = size, direction = direction })
+  if size ~= nil or direction ~= nil then
+    config.validate({ size = size, direction = direction })
+  end
   if self:is_open() then return self:focus() end
   self.window = nil
   if direction then self.direction = direction end

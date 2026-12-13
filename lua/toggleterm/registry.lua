@@ -6,6 +6,9 @@ local M = {}
 local global_state = {}
 ---@type table<number, Terminal>
 local terminals = {}
+-- Cache only ordering. Visibility, tab ownership, names and process state
+-- can change without a registration. Never hand the cached list to a caller.
+local ordered
 
 function M.scope_tabpage()
   if config.scope ~= "tab" then return nil end
@@ -59,11 +62,17 @@ end
 
 function M.add(term)
   if terminals[term.id] and terminals[term.id] ~= term then term.id = M.next_id() end
-  terminals[term.id] = term
+  if terminals[term.id] ~= term then
+    ordered = nil
+    terminals[term.id] = term
+  end
 end
 
 function M.remove(term)
-  if terminals[term.id] == term then terminals[term.id] = nil end
+  if terminals[term.id] == term then
+    ordered = nil
+    terminals[term.id] = nil
+  end
 end
 
 ---@param id? integer
@@ -109,13 +118,16 @@ end
 ---@param tab? number owning tabpage handle, or nil for all tabs
 ---@return Terminal[]
 function M.get_all(include_hidden, tab)
+  if not ordered then
+    ordered = vim.tbl_values(terminals)
+    table.sort(ordered, function(a, b) return a.id < b.id end)
+  end
   local result = {}
-  for _, term in pairs(terminals) do
-    if in_scope(term, tab) and (include_hidden or not term.hidden) then
+  for _, term in ipairs(ordered) do
+    if (include_hidden or not term.hidden) and (not tab or in_scope(term, tab)) then
       result[#result + 1] = term
     end
   end
-  table.sort(result, function(a, b) return a.id < b.id end)
   return result
 end
 

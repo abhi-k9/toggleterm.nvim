@@ -18,9 +18,11 @@ if fn.has("win32") == 1 and not vim.g.lifecycle_attached and arg[1] ~= "child" t
   ]],
     {}
   )
-  vim.rpcnotify(editor, "nvim_command", "qa!")
-  fn.jobwait({ editor }, 5000)
-  assert(ok, vim.inspect(result))
+  -- If the embedded editor exited early, preserve the failing RPC and
+  -- status instead of hiding them behind a second "invalid channel" error.
+  pcall(vim.rpcnotify, editor, "nvim_command", "qa!")
+  local status = fn.jobwait({ editor }, 5000)[1]
+  assert(ok and status == 0, vim.inspect({ result = result, editor_exit = status }))
   print("Windows lifecycle passed", vim.inspect(result))
   return
 end
@@ -58,6 +60,11 @@ local function worker(path)
 end
 local function visible_text(term)
   return table.concat(api.nvim_buf_get_lines(term.bufnr, 0, -1, false), "\n")
+end
+-- Forward checkpoints to the parent editor on Windows. The last line
+-- distinguishes a ConPTY crash or timeout from a Lua assertion failure.
+local function checkpoint(stage)
+  if vim.g.lifecycle_attached then vim.rpcnotify(1, "nvim_exec_lua", "print(...)", { stage }) end
 end
 local tested = {}
 local function test()
@@ -136,12 +143,60 @@ local function test()
       print("shell unavailable", shell)
     end
   end
+  -- The UI-attached host opens a numbered background shell, then rapidly
+  -- shows and hides it while a separate runner owns another PTY. Exercise
+  -- explicit shutdown while both processes are still alive on ConPTY too.
+  tt.setup({
+    start_in_insert = true,
+    direction = "float",
+    shell = fn.has("win32") == 1 and "cmd.exe" or "/bin/sh",
+  })
+  checkpoint("starting background shell")
+  local old_cwd = fn.getcwd()
+  vim.cmd.lcd(fn.fnameescape(tmp))
+  vim.cmd(
+    [[37TermExec cmd="echo cold-start > cold.txt" open=0 name="background shell" direction=horizontal]]
+  )
+  local shell = assert(terms.get(37))
+  local channel = shell.job_id
+  assert(not shell:is_open())
+  wait_for(
+    function()
+      return fn.filereadable("cold.txt") == 1
+        and vim.trim(fn.readfile("cold.txt")[1] or "") == "cold-start"
+    end,
+    "the background command did not run"
+  )
+  local other = api.nvim_create_buf(false, true)
+  local outside = api.nvim_buf_call(
+    other,
+    function() return fn.jobstart(worker(tmp .. "/outside"), { term = true }) end
+  )
+  assert(outside > 0 and not vim.b[other].toggle_number)
+  for _ = 1, 25 do
+    vim.cmd("37TermFocus")
+    assert(shell:is_focused() and not vim.bo[shell.bufnr].buflisted)
+    vim.cmd("37TermHide")
+    assert(shell.job_id == channel and api.nvim_get_current_win() == editor)
+  end
+  assert(fn.jobwait({ channel }, 0)[1] == -1)
+  checkpoint("closing interactive shell")
+  shell:shutdown()
+  assert(fn.jobwait({ channel }, 5000)[1] ~= -1)
+  assert(not terms.get(37) and not api.nvim_buf_is_valid(shell.bufnr))
+  assert(fn.jobwait({ outside }, 0)[1] == -1)
+  checkpoint("closing independent PTY")
+  fn.jobstop(outside)
+  assert(fn.jobwait({ outside }, 5000)[1] ~= -1)
+  if api.nvim_buf_is_valid(other) then api.nvim_buf_delete(other, { force = true }) end
+  vim.cmd.lcd(fn.fnameescape(old_cwd))
   tt.setup({ start_in_insert = false })
   local sentinel = Terminal:new({ hidden = true, cmd = worker(tmp .. "/helper") })
   sentinel:spawn()
   wait_for(function() return fn.filereadable(tmp .. "/helper") == 1 end, "helper failed")
   -- Do not wait for a prompt or yield after writing. A PTY wipe with
   -- pending input can stall Neovim 0.13 even when the buffer was never shown.
+  checkpoint("closing PTYs with pending input")
   for cycle = 1, 4 do
     local pending = Terminal:new({ cmd = worker(tmp .. "/pending" .. cycle) })
     pending:spawn()
@@ -152,6 +207,7 @@ local function test()
     assert(not api.nvim_buf_is_valid(buf) and not terms.get(pending.id, true))
     assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1, "helper stopped with another PTY")
   end
+  checkpoint("restarting helper jobs")
   local marker = tmp .. "/child"
   local stream = {}
   local term = Terminal:new({

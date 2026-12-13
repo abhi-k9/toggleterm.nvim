@@ -7,7 +7,9 @@ per revision, alternating the baseline (`4ad8317`) and this change
 both trees. Treat the results as local observations, especially the
 shortest operations and PTY cleanup. They are not CI thresholds.
 
-## Results
+## Initial results
+
+The [final comparison](#final-verification-after-narrowing-the-pending-write-check) follows this series.
 
 Each cell shows **baseline → updated**, in microseconds per operation.
 Cold `require("toggleterm")` plus `setup` took **2,405 → 2,569 µs**.
@@ -40,6 +42,30 @@ After 100 cycles, the median change in Lua heap after full collection was
 The driver verifies that every tracked job exits and the registry, windows,
 buffers and per-buffer autocmd counts return to baseline after each phase.
 Heap deltas include runtime caches and do not measure native process memory.
+
+## Final verification after narrowing the pending-write check
+
+A fresh series of nine baseline and nine updated editors on the same Linux
+machine compared `4ad8317` with `c9d8366` using the driver below. The final
+runtime only polls programmatic writes in the current event-loop turn.
+These are independent samples. Windows performance was not measured.
+
+| Operation (µs) | 1 job | 8 jobs | 24 jobs |
+| --- | ---: | ---: | ---: |
+| Reopen and hide a split | 121.51 → 91.22 | 102.18 → 74.38 | 102.35 → 66.39 |
+| Look up one ID | 0.0071 → 0.0066 | 0.0293 → 0.0296 | 0.0328 → 0.0275 |
+| List jobs by ID | 0.261 → 0.317 | 1.353 → 0.397 | 4.603 → 0.605 |
+| Open selector and format every row | 5.39 → 12.31 | 8.45 → 9.45 | 10.32 → 9.31 |
+| Repeated resize event, unchanged grid | 13.06 → 3.93 | 12.44 → 4.68 | 17.23 → 4.24 |
+| Shut down one job | 246.66 → 230.62 | 161.28 → 139.56 | 156.84 → 140.02 |
+
+Cold setup measured 2,608 → 2,692 µs in this series. The clearest repeatable
+improvements are repeated toggling, larger registry lists and unchanged-grid
+resize handling. The single-row picker remains slower. Individual lookups,
+single-job cleanup and larger picker results varied between samples. Lua
+heap changes after collection were 40.7 → 40.1, 10.6 → 4.2 and 0.8 → 0.1 KiB
+at one, eight and 24 jobs. See the lifecycle test for immediate shutdown
+after input and for simultaneous managed and unmanaged terminals.
 
 ## Reproduce
 

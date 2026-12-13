@@ -88,7 +88,11 @@ nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
 The lifecycle driver includes a deliberate exception to the usual wait for
 child readiness. It writes to an invisible job and immediately shuts it down
 before the event loop can drain the input. Keep the write and shutdown
-adjacent to exercise Neovim 0.13's pending-write behavior.
+adjacent to exercise Neovim 0.13's pending-write behavior. A second case
+uses a real background shell, waits for its output and verifies that a
+separate PTY survives shutdown. On Windows this must leave the embedded
+editor running too. Keep the stop-and-poll workaround limited to writes
+in the current event-loop turn.
 
 The lifecycle driver launches real PTYs, tests rapid hide/reopen and
 restart cycles, verifies the final output and checks ownership at shutdown.

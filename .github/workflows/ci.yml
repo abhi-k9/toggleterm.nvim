@@ -50,6 +50,7 @@ jobs:
       - name: Open and reopen terminals and verify tab ownership
         run: nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
       - name: Exercise native PTYs, restarts and shutdown
+        timeout-minutes: 2
         run: nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
       # Shell assertions in the full suite use POSIX commands and Linux paths.
       - name: Run Plenary integration tests

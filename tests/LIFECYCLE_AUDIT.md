@@ -1,11 +1,12 @@
 # Terminal lifecycle audit
 
 The host pin matched the default branch at `8f8229c52bc2b7c4c3b68e2209f2081cc77b0713`.
-The [native CI run](https://github.com/abhi-k9/toggleterm.nvim/actions/runs/49074616496)
-used `92bdeecb381cf9acb8cf0cf747702d4926f2b331`. Its only changes were the audit
-driver and the manual CI step. The local runtime under test is
-`dfe01dfde6505a48bdababef1ade897efdeef139`. No host or dependency changes
-were involved.
+The [baseline CI run](https://github.com/abhi-k9/toggleterm.nvim/actions/runs/49074616496)
+added only the driver and a manual workflow step. The
+[verification run](https://github.com/abhi-k9/toggleterm.nvim/actions/runs/49075669655)
+tested the fixes at `27e560dec0bb85336e9c85ea291924dd1383a51f` on the same
+five platforms and Neovim versions. The two runs used the same lifecycle
+matrix. Verification also checks that the interactive shell has the job PID.
 
 ## Reproduce the checks
 
@@ -63,14 +64,17 @@ three seconds. Reachability uses a weak table of the 192 terminal objects.
 | Pin, Linux | nightly add9e7ef4c | 16 | 607.1 | 1529.8 | 1041.9 | 1 |
 | Pin, macOS | 0.13.0 | 17 | 608.8 | 1579.7 | 1096.1 | 3 |
 | [Pin, Windows](https://github.com/abhi-k9/toggleterm.nvim/actions/runs/49074616496/job/150955632446) | 0.13.0 | 17 | 596.0 | 1544.5 | 1060.8 | 4 |
-| Local, Linux | 0.12.0 | 16 | 541.9 | 1434.4 | 948.5 | 1 |
-| Local, Linux | 0.13.0 | 17 | 600.1 | 1521.1 | 1038.2 | 3 |
+| Updated, Linux | 0.12.0 | 16 | 547.1 | 1404.1 | 895.4 | 0 |
+| Updated, Linux | 0.13.0 | 17 | 604.9 | 1521.9 | 1049.8 | 2 |
+| Updated, Linux | nightly add9e7ef4c | 16 | 612.6 | 1580.9 | 1110.3 | 2 |
+| Updated, macOS | 0.13.0 | 17 | 611.2 | 1605.0 | 1126.2 | 1 |
+| [Updated, Windows](https://github.com/abhi-k9/toggleterm.nvim/actions/runs/49075669655/job/150959017055) | 0.13.0 | 17 | 614.7 | 1673.0 | 1197.4 | 3 |
 
 The initial long RPC call retained all 192 objects through job callbacks.
 A plain Neovim `jobstart` control also held callbacks until the editor
 returned to input processing. Four consecutive batches in a single editor
 reloaded the driver each time and left 11 weakly tracked objects on the pin
-and 13 locally after 768 cycles. In a separate local diagnostic, flushing
+and 13 on an intermediate build (`dfe01df`) after 768 cycles. In a separate local diagnostic, flushing
 LuaJIT traces in the disposable editor reduced the first batch from 1065.2
 to 627.2 KiB and one reachable object to zero. The second batch ended at
 629.8 KiB with zero objects after flushing. With JIT disabled both batches
@@ -78,7 +82,7 @@ had zero surviving objects before the flush. The plugin does not force
 collection or change JIT settings. These measurements include interpreter
 caches. They do not bound native memory or prove a long-term plateau.
 
-## Reproductions and local fixes
+## Reproductions and fixes
 
 1. Open IDs 11 and 15. Hide the group, shut down 15 and spawn a background
    shell with ID 15. On the pin, the saved view reopened and focused the
@@ -92,7 +96,7 @@ caches. They do not bound native memory or prove a long-term plateau.
    while a hidden job receives output.
 3. Open a split in tab A. From a new tab B create another split under global
    scope. Both windows land in A but the second terminal recorded B as owner.
-   The local change follows the actual split placement. Per-tab scope still
+   The updated code follows the actual split placement. Per-tab scope still
    places new splits in B.
 4. Count calls to `find_open_windows` over 50 group hide/restore pairs.
    The count fell from 150 to 100. A global search now uses a single
@@ -102,35 +106,44 @@ caches. They do not bound native memory or prove a long-term plateau.
    same grid produced zero float reconfigurations on both trees. These counts cover
    Lua API calls. The tests did not measure internal renderer frames.
 
-The five added Plenary cases failed on the respective pre-fix paths.
-Both Linux versions passed smoke, native lifecycle and **102/102** tests
-with the fixes. Stock CI passed **97/97** on each Linux version. StyLua and
+The six new Plenary cases include session restoration of a marked shell.
+Linux 0.12, 0.13 and nightly passed **103/103** specs after the changes
+and **97/97** before. All five CI jobs passed smoke and native lifecycle
+tests. StyLua and
 LuaLS passed. Additional Linux probes exercised `:bdelete!`, `:bunload!`
 and `:bwipeout!` while visible and hidden, with inheritance enabled and
 disabled. An unmanaged PTY survived all 12 cases per version and tree. A
 float resized from 100 × 32 to 55 × 16, then 28 × 9 and back to 100 × 32
 at grid sizes 120 × 42, 57 × 19, 30 × 12 and 120 × 42.
 
-## Limits and remaining risks
+## Process cleanup and coverage limits
 
-- On both Linux versions, sending input then immediately forcing an external
-  buffer wipe stalled the first iteration beyond an external four-second
-  watchdog. The same sequence using only `jobstart`, `chansend` and
-  `nvim_buf_delete` also stalled. The plugin's `shutdown()` completed 30/30
-  adjacent write/shutdown trials per version. Prefer that method after
-  programmatic writes. The unsynchronized external wipe remains a risk.
-- A marked Unix shell command can have a wrapper and an interactive child.
-  The Linux 0.13 CI observer saw 46 of 48 inner shells already exited but
-  awaiting reaping, and two already gone. No running descendant remained at
-  the check. Local Linux runs used a child subreaper. One early watchdog
-  failed to reap a stalled editor and two shells, leaving three defunct
-  entries owned by the container's PID 1. Later runs collected their own
-  descendants. Signal zero alone cannot distinguish a zombie.
-- The long native Windows run used cmd.exe. The stock lifecycle tests also
-  exercised Windows PowerShell and PowerShell 7. Windows and macOS coverage
-  applies to the pinned runtime. Descendant inspection via `/proc` and the
-  timings below are Linux-only. The local Unix shell checks ran sh, bash
-  and zsh. Fish and Nushell were unavailable in the local environment.
+- On Linux 0.12 and 0.13, immediately forcing an external wipe after a write
+  stalled the pin beyond a four-second watchdog. Using only Neovim's
+  `jobstart`, `chansend` and `nvim_buf_delete` also stalled. In the
+  [channel cleanup code](https://github.com/neovim/neovim/blob/v0.13.0/src/nvim/channel.c#L935-L954),
+  pending requests requeue cleanup until libuv makes progress. The managed
+  wipe now processes only fast events, with up to 250 ms to drain input on
+  Unix. External writes that bypass Toggleterm's input methods are outside
+  this workaround.
+- On each Linux version, 60 additional wipes after `term:write()` completed
+  without a hang. The check alternated visible and hidden shells and ran
+  ten iterations per payload and timing. Payloads of 36 bytes, 64 KiB and
+  1 MiB preceded either immediate or scheduled API deletion. CI also covers
+  `:bdelete!`, `:bunload!` and `:bwipeout!` with a live helper.
+- On the pin, Linux 0.13 CI found 46 of 48 interactive shells exited but
+  awaiting reaping and two already gone. For plain executables under known
+  POSIX shells, `exec` now replaces the command wrapper without dropping
+  the session marker. All three updated Linux jobs observed **48/48**
+  matching PIDs and zero orphaned interactive shells. Shell arguments,
+  custom command strings and other interpreters retain their own launch
+  semantics. Processes deliberately detached by user commands are outside
+  the ownership checks.
+- The long native Windows run used cmd.exe. The lifecycle checks also
+  exercised Windows PowerShell and PowerShell 7. Local Linux checks passed
+  with sh, bash, zsh, fish 4.9.3 and Nushell 0.117.0. The Unix paste stress
+  cases, `/proc` descendant measurements and timings have no Windows
+  equivalents in this report.
 
 ## Paired timings
 
@@ -139,7 +152,7 @@ Linux x86-64, Neovim 0.13.0, `/bin/sh`, 120 × 42. For each driver,
 alternated by pair. Times are microseconds per operation. Each cell lists
 **median / p95 / minimum–maximum** of the per-editor measurements.
 P95 uses nearest rank. The last column summarizes the 24 individual
-differences (local minus pin). It can differ from subtracting two medians.
+differences (updated minus pin). It can differ from subtracting two medians.
 
 From the temporary project, set `driver_root` to the absolute local checkout
 and `tree` to the absolute path of either version. Run the same driver on
@@ -157,23 +170,21 @@ tab. Each sample warms up with 12 pairs and averages 150 hide/reopen pairs.
 Group and numbered operations use `toggle()`. Direct operations call
 `close()` and `open()`.
 
-| Tabs | Operation | Pin | Local | Paired change |
+| Tabs | Operation | Pin | Updated | Paired change |
 | ---: | --- | ---: | ---: | ---: |
-| 1 | group | 84.98 / 134.53 / 74.20–215.52 | 80.17 / 98.59 / 71.75–99.25 | −3.69 / 18.11 / −130.02–19.35 |
-| 1 | numbered | 73.83 / 94.33 / 63.58–101.10 | 70.14 / 84.63 / 62.15–86.95 | −3.17 / 16.92 / −20.21–22.50 |
-| 1 | direct | 68.84 / 88.69 / 60.26–116.30 | 64.93 / 98.98 / 57.05–103.78 | −4.56 / 34.13 / −57.07–35.30 |
-| 8 | group | 94.60 / 117.92 / 83.65–122.85 | 80.29 / 113.00 / 71.97–150.86 | −13.15 / 10.76 / −40.88–59.99 |
-| 8 | numbered | 89.37 / 111.09 / 77.78–111.59 | 83.91 / 107.98 / 74.14–118.56 | −4.00 / 17.38 / −32.13–30.20 |
-| 8 | direct | 78.86 / 91.77 / 70.04–108.18 | 77.12 / 99.11 / 68.21–114.29 | −2.73 / 25.41 / −21.09–30.70 |
-| 24 | group | 139.20 / 193.16 / 121.22–199.18 | 107.72 / 162.93 / 96.08–223.62 | −30.12 / 27.16 / −95.48–84.37 |
-| 24 | numbered | 118.77 / 155.53 / 105.16–178.62 | 107.45 / 131.69 / 95.89–153.45 | −9.86 / 17.21 / −75.71–31.78 |
-| 24 | direct | 100.19 / 135.76 / 89.24–138.85 | 94.93 / 198.25 / 83.66–271.00 | −3.89 / 96.71 / −46.13–172.37 |
+| 1 | group | 83.10 / 97.47 / 74.85–104.23 | 78.56 / 101.91 / 71.26–116.20 | −4.94 / 11.98 / −24.28–21.57 |
+| 1 | numbered | 71.61 / 85.94 / 61.91–93.84 | 68.84 / 89.57 / 60.37–99.75 | −1.72 / 21.78 / −28.90–34.39 |
+| 1 | direct | 68.40 / 109.25 / 59.84–473.75 | 64.90 / 162.70 / 56.56–267.20 | −4.73 / 93.09 / −410.98–198.20 |
+| 8 | group | 93.63 / 119.23 / 85.46–128.89 | 82.00 / 92.32 / 73.57–106.05 | −11.78 / −4.58 / −41.34–−3.78 |
+| 8 | numbered | 87.70 / 110.69 / 77.86–173.57 | 80.17 / 98.96 / 72.88–111.57 | −4.84 / 8.27 / −97.36–24.16 |
+| 8 | direct | 79.94 / 96.10 / 71.42–96.28 | 77.08 / 93.60 / 68.27–101.53 | −2.04 / 12.15 / −23.48–18.42 |
+| 24 | group | 137.72 / 156.28 / 123.46–160.87 | 106.52 / 131.78 / 98.11–166.58 | −25.46 / −1.62 / −51.04–10.30 |
+| 24 | numbered | 120.22 / 149.71 / 105.29–182.38 | 106.79 / 140.95 / 96.46–338.30 | −14.46 / 27.32 / −69.69–225.70 |
+| 24 | direct | 100.20 / 134.99 / 88.82–146.72 | 94.85 / 108.26 / 83.96–110.09 | −2.87 / 8.10 / −48.09–14.69 |
 
-Median group latency fell by 23% at 24 tabs. The largest local sample was
-slower than the largest baseline sample, and the direct path had a higher
-p95 at 24 tabs. A separate 24-pair run with the same workload before
-formatting the driver measured 133.34 → 102.10 µs for the median group
-operation at 24 tabs.
+At 24 tabs, median group latency fell 22.7% and p95 fell 15.7%.
+At one tab the median also fell, while group p95 rose from 97.47 to
+101.91 µs. The direct path had more variable tail latency at one tab.
 
 ### One tab across increasing job counts
 
@@ -183,29 +194,29 @@ job count, 100 unchanged resizes and per-job shutdown without waiting for
 process exit in the timing interval. It verifies cleanup afterwards.
 The selector includes formatting the rows and excludes provider drawing.
 
-| Jobs | Operation | Pin | Local | Paired change |
+| Jobs | Operation | Pin | Updated | Paired change |
 | ---: | --- | ---: | ---: | ---: |
-| 1 | cold | 2410.09 / 3000.36 / 1996.93–4287.51 | 2435.62 / 3019.86 / 2118.95–4114.36 | 89.82 / 803.53 / −2043.60–2014.35 |
-| 1 | cycle | 88.75 / 121.56 / 72.39–147.60 | 84.81 / 119.18 / 70.78–130.37 | −2.77 / 37.09 / −68.75–41.09 |
-| 1 | lookup | 0.0040 / 0.0072 / 0.0034–0.0108 | 0.0037 / 0.0110 / 0.0025–0.0218 | −0.0004 / 0.0073 / −0.0068–0.0177 |
-| 1 | list | 0.2670 / 0.3740 / 0.2290–0.7520 | 0.2445 / 0.3480 / 0.2230–0.3660 | −0.0185 / 0.0790 / −0.4040–0.1250 |
-| 1 | picker | 8.27 / 11.48 / 7.31–17.57 | 8.45 / 16.27 / 7.38–17.64 | −0.04 / 1.65 / −3.68–6.16 |
-| 1 | resize | 3.85 / 10.32 / 3.06–22.31 | 3.41 / 5.15 / 3.09–34.76 | −0.33 / 0.43 / −19.19–29.33 |
-| 1 | shutdown | 183.78 / 277.85 / 140.29–517.58 | 181.00 / 265.84 / 135.74–271.71 | −3.59 / 74.96 / −375.14–93.05 |
-| 8 | cycle | 69.77 / 98.74 / 59.44–111.69 | 69.55 / 132.93 / 56.49–204.11 | −2.40 / 71.05 / −28.58–142.57 |
-| 8 | lookup | 0.0245 / 0.0500 / 0.0212–0.0512 | 0.0252 / 0.0404 / 0.0216–0.1420 | 0.0007 / 0.0150 / −0.0239–0.1134 |
-| 8 | list | 0.3720 / 0.5210 / 0.3240–0.7520 | 0.4130 / 0.8180 / 0.3420–1.8520 | 0.0395 / 0.4560 / −0.3190–1.3310 |
-| 8 | picker | 8.06 / 11.53 / 6.92–27.75 | 8.24 / 12.77 / 6.91–71.82 | 0.39 / 3.99 / −20.55–64.40 |
-| 8 | resize | 4.54 / 8.03 / 3.89–40.10 | 4.51 / 7.36 / 3.94–9.69 | 0.04 / 3.19 / −35.87–5.25 |
-| 8 | shutdown | 132.75 / 224.08 / 103.58–239.02 | 139.63 / 451.17 / 90.07–564.29 | 6.71 / 304.93 / −44.79–452.36 |
-| 24 | cycle | 70.07 / 96.59 / 63.04–117.97 | 73.50 / 95.38 / 57.88–119.28 | 4.26 / 29.21 / −51.73–50.15 |
-| 24 | lookup | 0.0266 / 0.0348 / 0.0225–0.0365 | 0.0255 / 0.0358 / 0.0215–0.0786 | −0.0012 / 0.0105 / −0.0110–0.0554 |
-| 24 | list | 0.5220 / 1.8460 / 0.4720–1.8600 | 0.5330 / 0.8820 / 0.4830–1.7550 | −0.0125 / 0.3940 / −1.2960–1.2390 |
-| 24 | picker | 8.48 / 16.84 / 7.27–26.32 | 8.38 / 11.39 / 7.55–13.81 | 0.14 / 2.63 / −18.36–6.12 |
-| 24 | resize | 3.88 / 4.91 / 3.55–15.30 | 3.89 / 5.49 / 3.46–6.16 | −0.15 / 1.11 / −11.12–2.36 |
-| 24 | shutdown | 121.47 / 141.92 / 82.42–184.13 | 119.30 / 191.47 / 91.86–508.48 | 4.68 / 80.20 / −74.94–370.92 |
+| 1 | cold | 2206.57 / 3001.06 / 1922.24–3854.46 | 2326.44 / 2762.99 / 1972.91–4570.33 | 152.34 / 509.87 / −1791.61–2055.63 |
+| 1 | cycle | 78.71 / 95.31 / 72.50–531.72 | 79.50 / 120.06 / 69.47–138.65 | −0.74 / 43.27 / −450.34–64.03 |
+| 1 | lookup | 0.0036 / 0.0071 / 0.0029–0.0109 | 0.0037 / 0.0056 / 0.0031–0.0059 | −0.0000 / 0.0022 / −0.0075–0.0025 |
+| 1 | list | 0.2465 / 0.3970 / 0.2210–0.4440 | 0.2400 / 0.3150 / 0.2180–0.3270 | −0.0025 / 0.0590 / −0.1990–0.0660 |
+| 1 | picker | 7.90 / 9.51 / 7.17–9.67 | 7.92 / 10.62 / 7.03–10.82 | 0.05 / 2.44 / −2.26–2.84 |
+| 1 | resize | 3.69 / 6.35 / 3.02–7.25 | 3.51 / 4.50 / 3.12–5.52 | −0.08 / 0.94 / −3.97–2.50 |
+| 1 | shutdown | 164.75 / 234.09 / 122.15–295.41 | 191.57 / 250.27 / 153.60–261.76 | 38.27 / 74.69 / −84.28–86.87 |
+| 8 | cycle | 62.88 / 77.73 / 57.60–81.60 | 64.56 / 78.78 / 55.75–109.50 | 2.71 / 13.90 / −18.39–48.00 |
+| 8 | lookup | 0.0238 / 0.1037 / 0.0221–0.1195 | 0.0250 / 0.0472 / 0.0218–0.0692 | −0.0008 / 0.0250 / −0.0957–0.0462 |
+| 8 | list | 0.3800 / 0.5270 / 0.3170–0.9300 | 0.3915 / 0.5820 / 0.3180–2.5870 | 0.0120 / 0.1550 / −0.5810–2.1870 |
+| 8 | picker | 7.35 / 9.98 / 6.43–34.34 | 7.48 / 9.04 / 6.80–9.87 | 0.35 / 1.56 / −24.47–1.73 |
+| 8 | resize | 4.39 / 6.20 / 3.88–33.41 | 4.41 / 6.77 / 3.95–10.07 | −0.08 / 2.76 / −29.39–5.71 |
+| 8 | shutdown | 116.80 / 158.11 / 87.06–851.06 | 116.70 / 175.11 / 84.77–497.30 | −2.82 / 64.87 / −694.21–364.88 |
+| 24 | cycle | 68.66 / 82.38 / 61.73–88.85 | 68.55 / 83.10 / 61.31–89.55 | −0.59 / 16.31 / −21.07–25.24 |
+| 24 | lookup | 0.0258 / 0.0425 / 0.0215–0.0471 | 0.0261 / 0.0334 / 0.0218–0.0484 | 0.0005 / 0.0084 / −0.0184–0.0267 |
+| 24 | list | 0.5125 / 0.7170 / 0.4730–0.8000 | 0.5385 / 0.8550 / 0.4730–1.7340 | 0.0280 / 0.3590 / −0.1920–1.2560 |
+| 24 | picker | 8.06 / 10.29 / 7.08–12.54 | 8.25 / 9.45 / 7.33–9.97 | 0.21 / 1.33 / −4.19–2.04 |
+| 24 | resize | 3.89 / 5.56 / 3.55–5.98 | 3.88 / 5.15 / 3.52–6.29 | −0.04 / 1.51 / −2.46–1.79 |
+| 24 | shutdown | 109.83 / 128.65 / 91.42–204.76 | 101.94 / 123.88 / 78.72–154.89 | −6.72 / 25.92 / −114.97–48.78 |
 
 The largest benefit appeared when restoration could skip a scan of many
-tabs. The one-tab controls show a higher median cycle time with 24 jobs
-and a higher shutdown p95 with eight and 24 jobs. These local results
-do not establish a general speedup, and no CI timing threshold is imposed.
+tabs. Median cold setup rose by 120 µs. Median shutdown rose by 27 µs for
+one job and fell by 8 µs per job at 24. These measurements include process
+scheduling noise. No timing threshold is imposed in CI.

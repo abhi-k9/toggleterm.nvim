@@ -12,6 +12,8 @@ local M = {}
 ---@type table<Terminal, {id: number, current_turn: boolean}>
 local input_jobs = setmetatable({}, { __mode = "k" })
 local windows = fn.has("win32") == 1
+local posix_shell =
+  { sh = true, bash = true, dash = true, zsh = true, ksh = true, mksh = true, ash = true }
 local function cmd_exe(shell)
   return windows and shell:lower():find("cmd.exe", 1, true) or windows and shell:lower() == "cmd"
 end
@@ -175,6 +177,18 @@ function M.start(term, command, shell)
   term.newline_chr = term._newline or M.newline(shell)
   term.name = type(command) == "table" and command[1] or command
   if type(command) == "string" then
+    -- A marked string runs under &shell -c. Replace that wrapper for a
+    -- plain interactive executable so Neovim can reap the shell itself.
+    -- Keep the marker for sessions and retained output. Leave user commands,
+    -- shell flags and non-POSIX command interpreters untouched.
+    if
+      not windows
+      and term.cmd == nil
+      and posix_shell[vim.fs.basename(vim.o.shell)]
+      and command:match("^[%w_./][%w_./+%-]*$")
+    then
+      command = "exec " .. command
+    end
     local sep = cmd_exe(vim.o.shell) and "::" or "#"
     command = command .. (sep == "::" and "&" or ";") .. sep .. constants.FILETYPE .. sep .. term.id
   end

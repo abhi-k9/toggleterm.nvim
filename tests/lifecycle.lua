@@ -132,6 +132,22 @@ local function test()
             .. vim.inspect(fn.readdir(tmp))
         )
       end
+      if
+        fn.has("unix") == 1
+        and vim.tbl_contains({ "/bin/sh", "/bin/bash", "/bin/zsh" }, bin)
+        and vim.tbl_contains({ "sh", "bash", "zsh", "dash" }, vim.fs.basename(vim.o.shell))
+      then
+        term:write("echo $$ > " .. token .. ".pid")
+        local pid = fn.jobpid(term.job_id)
+        wait_for(
+          function()
+            return fn.filereadable(output .. ".pid") == 1
+              and tonumber(fn.readfile(output .. ".pid")[1]) == pid
+          end,
+          "PTY did not own the interactive " .. shell .. " process"
+        )
+        assert(term.name == shell and terms.identify(api.nvim_buf_get_name(term.bufnr)) == term.id)
+      end
       term:write("exit")
       wait_for(function() return term.exit_code ~= nil end, "no exit from " .. shell)
       assert(terms.get(term.id) == term and term:is_open(), shell)

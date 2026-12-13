@@ -302,23 +302,23 @@ local function setup_autocommands()
           local name = api.nvim_buf_get_name(buf)
           local id, known = terms.identify(name)
           if id and not known and vim.b[buf].terminal_job_id then
-            api.nvim_win_call(
-              win,
-              function()
-                terms.Terminal
-                  :new({
-                    id = id,
-                    bufnr = buf,
-                    window = win,
-                    job_id = vim.b[buf].terminal_job_id,
-                    tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
-                    direction = ui.guess_direction(),
-                    dir = fn.getcwd(),
-                    name = name:match("//%d+:(.-)[;&][#:]+toggleterm"),
-                  })
-                  :__resurrect()
-              end
-            )
+            api.nvim_win_call(win, function()
+              terms.Terminal
+                :new({
+                  id = id,
+                  bufnr = buf,
+                  window = win,
+                  job_id = vim.b[buf].terminal_job_id,
+                  tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
+                  direction = ui.guess_direction(),
+                  dir = fn.getcwd(),
+                  -- The POSIX launcher uses exec to keep the shell at
+                  -- the tracked PID. Keep the original label on restore.
+                  name = name:match("//%d+:exec ([%w_./][%w_./+%-]*);#toggleterm#%d+$")
+                    or name:match("//%d+:(.-)[;&][#:]+toggleterm"),
+                })
+                :__resurrect()
+            end)
           end
         end
       end

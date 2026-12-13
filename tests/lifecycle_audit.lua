@@ -482,6 +482,13 @@ local function run()
   replay_callbacks(false)
   replay_callbacks(true)
   report.after = sample()
+  context = "cleanup"
+  if report.os == "Linux" then
+    check(
+      report.descendants.same == report.persistent,
+      "interactive shell had a different PID: " .. vim.inspect(report.descendants)
+    )
+  end
   check(fn.maparg("<F8>", "n") == "editor-map", "editor mapping lost")
   for _, key in ipairs({
     "jobs",

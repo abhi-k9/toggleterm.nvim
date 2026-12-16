@@ -1,6 +1,7 @@
 -- Directory arguments are filesystem paths first. In particular neither
 -- expandcmd() nor fs.normalize() is safe before checking a literal name.
 local fn, uv = vim.fn, vim.uv
+local utils = require("toggleterm.utils")
 local windows = fn.has("win32") == 1
 local M = {}
 
@@ -24,21 +25,28 @@ local function windows_parents(path)
   end
 end
 
+local function absolute(path)
+  if windows then
+    path = path:gsub("\\", "/")
+    if path:match("^%a:/") or path:sub(1, 2) == "//" then return path end
+    local cwd = utils.cwd():gsub("\\", "/")
+    local drive = cwd:match("^%a:") or ""
+    if path:sub(1, 1) == "/" then return drive .. path end
+    if path:match("^%a:") then
+      -- Another drive has its own working directory on Windows.
+      if path:sub(1, 2):lower() ~= drive:lower() then return vim.fs.abspath(path) end
+      path = path:sub(3)
+    end
+    return cwd:gsub("/$", "") .. "/" .. path
+  end
+  if path:sub(1, 1) == "/" then return path end
+  return utils.cwd():gsub("/$", "") .. "/" .. path
+end
+
 local function checked(path)
   if path == "" or path:find("[%z\r\n]") then return end
-  if windows then
-    -- abspath understands drive-relative names and UNC shares. Protect
-    -- a literal leading '~' on Neovim 0.12, which always expands it.
-    if path:sub(1, 1) == "~" then path = "./" .. path end
-    path = vim.fs.abspath(path)
-    -- A single leading separator is relative to the current drive.
-    if path:sub(1, 1) == "/" and path:sub(2, 2) ~= "/" then
-      path = (fn.getcwd():match("^%a:") or "") .. path
-    end
-    if path:find("/..", 1, true) then path = windows_parents(path) end
-  elseif path:sub(1, 1) ~= "/" then
-    path = fn.getcwd():gsub("/$", "") .. "/" .. path
-  end
+  path = absolute(path)
+  if windows and path:find("/..", 1, true) then path = windows_parents(path) end
   if not path or not is_dir(path) then return end
   -- On Unix the kernel validates the entire spelling, including file/..
   -- and missing/.. components. Only parent traversal needs a physical path. Ordinary
@@ -70,11 +78,11 @@ end
 ---@return string
 function M.resolve(dir, literal)
   if not literal and dir == "git_dir" then
-    dir = require("toggleterm.utils").git_dir()
+    dir = utils.git_dir()
     literal = true
   end
   if dir == nil then
-    dir, literal = fn.getcwd(), true
+    dir, literal = utils.cwd(), true
   end
   vim.validate("dir", dir, "string")
   local path = checked(dir)

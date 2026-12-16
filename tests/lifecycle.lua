@@ -113,6 +113,29 @@ local function directories()
   term:write((windows and "type" or "cat") .. " marker.txt > moved.txt")
   wait_for(function() return read_marker(literal .. "/moved.txt")[1] == "literal" end, "wrong cd")
   term:shutdown()
+
+  vim.cmd.split()
+  vim.cmd.lcd(fn.fnameescape(sibling))
+  local editor = api.nvim_get_current_win()
+  vim.cmd.split()
+  local other = api.nvim_get_current_win()
+  vim.cmd.lcd(fn.fnameescape(target))
+  api.nvim_set_current_win(editor)
+  assert(fn.delete(target .. "/actual.txt") == 0)
+  api.nvim_win_call(other, function()
+    -- Drive-relative paths on the current drive follow the invoking
+    -- window as well, even while the process cwd is the editor window's.
+    local drive = windows and assert(target:match("^%a:")) or ""
+    run(drive .. ".")
+  end)
+  wait_for(
+    function() return read_marker(target .. "/actual.txt")[1] == "target" end,
+    "wrong window"
+  )
+  assert(fn.filereadable(sibling .. "/actual.txt") == 0)
+  assert(terms.get(91)):shutdown()
+  api.nvim_win_close(other, true)
+  api.nvim_win_close(editor, true)
 end
 
 local function test()

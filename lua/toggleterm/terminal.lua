@@ -419,7 +419,7 @@ end
 local function start(term, show, size, previous, keep_dir, empty_layout)
   local origin = api.nvim_get_current_win()
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
-  local cwd = config.autochdir and not fresh and fn.getcwd() or nil
+  local cwd = config.autochdir and not fresh and utils.cwd() or nil
   local command, shell
   if fresh then
     term.dir = job.resolve_dir(term.dir, term.dir == term._resolved_dir)

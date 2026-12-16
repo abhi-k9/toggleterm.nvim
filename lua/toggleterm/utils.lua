@@ -14,13 +14,18 @@ function M.notify(msg, level)
   vim.schedule(function() vim.notify(msg, level, { title = "Toggleterm" }) end)
 end
 
+-- nvim_win_call() can change the current window without chdir(). Ask
+-- explicitly for that window and tab so :lcd and :tcd still apply.
+function M.cwd() return fn.getcwd(0, 0) end
+
 ---@private
 ---Ask Git for the current file's worktree root. Special buffers use the editor's
 ---working directory. A missing Git binary or a directory outside Git yields nil.
 ---@return string|nil
 function M.git_dir()
   if fn.executable("git") ~= 1 then return end
-  local path = vim.bo.buftype == "" and fn.expand("%:p:h") or fn.getcwd()
+  local file = api.nvim_buf_get_name(0)
+  local path = vim.bo.buftype == "" and file ~= "" and vim.fs.dirname(file) or M.cwd()
   local output = fn.systemlist({ "git", "-C", path, "rev-parse", "--show-toplevel" })
   if vim.v.shell_error == 0 then return output[1] end
 end

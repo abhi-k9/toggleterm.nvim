@@ -315,7 +315,7 @@ local function setup_autocommands()
                   job_id = vim.b[buf].terminal_job_id,
                   tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
                   direction = ui.guess_direction(),
-                  dir = fn.getcwd(),
+                  dir = utils.cwd(),
                   -- The POSIX launcher uses exec to keep the shell at
                   -- the tracked PID. Keep the original label on restore.
                   name = name:match("//%d+:exec ([%w_./][%w_./+%-]*);#toggleterm#%d+$")

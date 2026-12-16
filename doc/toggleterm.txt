@@ -208,6 +208,20 @@ Use `dir=git_dir` to start at the current file’s Git worktree root. If Git is
 missing or the file is outside a worktree, this uses the editor’s working
 directory.
 
+Relative paths start in the invoking window’s effective directory, including
+`:lcd` and `:tcd`. Every intermediate directory must exist. For example,
+`missing/../src` fails if `missing` is absent. If `alias` points to
+`other/build`, `alias/../src` reaches `other/src`.
+
+An existing literal directory wins, even when quoted or named `$PROJECT`.
+Otherwise you can use `~`, `$PROJECT`, `${PROJECT}` or a filename modifier such
+as `%:p:h` for the current file’s directory. Quote paths with spaces.
+
+>vim
+    :TermNew dir="%:p:h" direction=horizontal
+    :4TermExec cmd="git status" dir="$PROJECT/my worktree" open=0
+<
+
 `size` is a positive integer giving the height of a horizontal split or the
 width of a vertical split. `direction` can be `horizontal`, `vertical`, `float`
 or `tab`. Both options apply when opening the window.
@@ -249,11 +263,16 @@ Unknown, duplicate or partially quoted options fail before execution.
 The count selects the terminal. Without a count, `:TermExec` uses the lowest
 running, listed ID in scope. It starts a shell if none is running. A numbered
 send to a completed job gives a restart hint and preserves the output. Quoted
-values support Neovim command-line expansion. For example, `cmd="echo %:p"`
+commands support Neovim command-line expansion. For example, `cmd="echo %:p"`
 includes the current file’s full path. Escape a literal `%` with a backslash.
 See `:help expandcmd()`.
 
-Use the same `dir`, `size`, `direction` and `name` options as `:ToggleTerm`.
+Use the same `dir`, `size`, `direction` and `name` options as `:ToggleTerm`. If
+the job’s last known directory disappears, `:TermExec` stops before sending
+input. Restore the directory, call `term:change_dir(path)` at a shell prompt or
+start another shell with `:TermNew`. Restarting a retained job checks the
+stored literal path again and keeps the log on failure.
+
 Tab completion suggests unused options, literal directory prefixes, `git_dir`,
 directions, `0` or `1` flags and executables. The executable list refreshes
 after five seconds or a change to `PATH`, `PATHEXT` or the working directory.
@@ -619,6 +638,8 @@ TERMINAL METHODS AND CALLBACKS ~
 - `:write(text)` sends a string or list with a final newline and keeps focus.
     `:send(text, go_back)` can change focus. `:change_dir(path, go_back)`
     and `:clear()` send shell commands. `:scroll_bottom()` moves to the latest output.
+    `:change_dir()` checks the destination before sending. It cannot confirm
+    that an interactive shell accepted the change or observe a manual `cd`.
 - `:is_open()` checks both the window and its buffer. `:is_focused()`,
     `:is_float()`, `:is_split()` and `:is_tab()` describe the current view.
     `:resize(size)` changes the split dimension. Supply a new direction when reopening.

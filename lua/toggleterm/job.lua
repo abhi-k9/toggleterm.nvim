@@ -97,25 +97,7 @@ function M.prepare(term)
   return shell, shell
 end
 
----Resolve paths before switching windows. Only the git_dir sentinel permits
----a fallback to the editor directory. Never expand a wildcard to a different path.
----@param dir? string
----@return string
-function M.resolve_dir(dir)
-  if dir == "git_dir" then dir = utils.git_dir() end
-  if dir == nil then return fn.getcwd() end
-  vim.validate("dir", dir, "string")
-  local path = vim.fs.normalize(dir)
-  if fn.isdirectory(dir) == 1 then
-    path = dir
-  elseif dir:match("^[%%#]") then
-    path = fn.expand(dir)
-  end
-  if dir == "" or fn.isdirectory(path) ~= 1 then
-    error("ToggleTerm: invalid working directory " .. vim.inspect(dir), 0)
-  end
-  return vim.fs.normalize(fn.fnamemodify(path, ":p"), { expand_env = false })
-end
+M.resolve_dir = require("toggleterm.directory").resolve
 
 function M.change_dir(dir, shell)
   local cmd = "cd " .. fn.shellescape(dir)

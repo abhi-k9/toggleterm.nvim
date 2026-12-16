@@ -45,8 +45,12 @@ function M.parse(args)
         if not stop then error("Unclosed quote for " .. key) end
         local segment = args:sub(start, stop - 1)
         local slashes = segment:match("(\\*)$")
-        -- An odd run escapes the quote. Consume only the backslash that quotes it.
-        if #slashes % 2 == 0 then
+        -- An odd run normally escapes the quote. A Windows directory
+        -- such as "C:\" can end with a separator before either delimiter.
+        local trailing = key == "dir"
+          and fn.has("win32") == 1
+          and (stop == #args or args:sub(stop + 1, stop + 1):match("%s"))
+        if #slashes % 2 == 0 or trailing then
           table.insert(parts, segment)
           pos = stop + 1
           break
@@ -58,7 +62,10 @@ function M.parse(args)
       if pos <= #args and not args:sub(pos, pos):match("%s") then
         error("ToggleTerm: expected a space after " .. key, 0)
       end
-      value = fn.expandcmd(table.concat(parts))
+      -- Only the directory resolver knows whether '$NAME', '%' or a
+      -- backslash belongs to an existing filename.
+      value = table.concat(parts)
+      if key ~= "dir" then value = fn.expandcmd(value) end
     else
       local stop = args:find("%s", pos) or #args + 1
       value = args:sub(pos, stop - 1)

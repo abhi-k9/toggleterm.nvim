@@ -53,6 +53,7 @@ To inspect a terminal in that session, run `:lua print(vim.inspect(require("togg
 | Change | Start here | Check it with |
 | --- | --- | --- |
 | Ex arguments and completion | [commandline.lua](lua/toggleterm/commandline.lua) parses values and provides completion callbacks. [toggleterm.lua](lua/toggleterm.lua) validates and dispatches them. | [Parser tests](tests/commandline_spec.lua) and [completion tests](tests/command-complete_spec.lua) |
+| Working directories | [directory.lua](lua/toggleterm/directory.lua) checks paths for startup, reuse, restart, directory changes and the project picker. | [Directory tests](tests/directory_spec.lua) and [native PTYs](tests/lifecycle.lua) |
 | Shell startup, output, exit and restart | [terminal.lua](lua/toggleterm/terminal.lua) coordinates the object and its window. [job.lua](lua/toggleterm/job.lua) owns shell commands, callbacks and channel writes. | [Reliability tests](tests/reliability_spec.lua) and [workflow tests](tests/workflows_spec.lua) |
 | IDs, tab ownership and focus | [registry.lua](lua/toggleterm/registry.lua) tracks jobs and scoped history. [ui.lua](lua/toggleterm/ui.lua) handles placement and restores views. | [Terminal tests](tests/terminal_spec.lua) and [mode tests](tests/state_spec.lua) |
 | Configuration and appearance | [config.lua](lua/toggleterm/config.lua) merges options and builds highlight groups. [colors.lua](lua/toggleterm/colors.lua) translates them for Neovim. [constants.lua](lua/toggleterm/constants.lua) supplies shared names and shading defaults. | Layout and highlight cases in [terminal_spec.lua](tests/terminal_spec.lua) |
@@ -70,6 +71,14 @@ commands both cold and after setup. [manager.lua](lua/toggleterm/manager.lua)
 uses `vim.ui.select` and `vim.ui.input`. Recheck job identity whenever a
 picker or prompt yields control. Directory filters operate on tracked paths,
 so never send a probe to an interactive shell.
+
+Keep `dir` unexpanded in the parser. Check the literal path in the invoking
+window before changing the layout. Normalizing first can erase a missing
+component or turn a symlink's parent into the wrong directory. On Windows,
+even a filesystem check can collapse `..`, so validate the affected prefixes.
+Use distinct marker files to verify where a child actually ran. When testing
+a rejected send, wait for a subsequent successful write from the same job
+before checking that the rejected command left no output.
 
 Restart stages the new buffer before discarding the old log. A synchronous
 failure must roll back the channel, buffer, status and name. During editor

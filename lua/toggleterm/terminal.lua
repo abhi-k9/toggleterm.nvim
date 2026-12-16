@@ -55,6 +55,7 @@ local is_windows = fn.has("win32") == 1
 --- @field job_id? number channel returned by jobstart()
 --- @field name? string resolved command for display
 --- @field _shell string dialect used by the running process
+--- @field _resolved_dir? string last literal directory, retained across shutdown
 --- @field _newline? string explicit newline override
 --- @field __state TerminalState
 --- @field _float_overrides table
@@ -239,7 +240,7 @@ function Terminal:restart()
   if registry.get(self.id, true) ~= self then
     error("ToggleTerm: this terminal has been removed", 0)
   end
-  job.resolve_dir(self.dir)
+  job.resolve_dir(self.dir, true)
   local command, shell = job.prepare(self)
   local visible = self:is_open()
   local old = {
@@ -329,10 +330,10 @@ end
 ---Update the directory of an already opened terminal
 ---@param dir string
 function Terminal:change_dir(dir, go_back)
-  dir = job.resolve_dir(dir)
+  dir = job.resolve_dir(dir, dir == self._resolved_dir)
   if self.dir == dir then return end
   self:send(job.change_dir(dir, self._shell), go_back)
-  self.dir = dir
+  self.dir, self._resolved_dir = dir, dir
 end
 
 ---Update the direction of an already opened terminal
@@ -418,10 +419,11 @@ end
 local function start(term, show, size, previous, keep_dir, empty_layout)
   local origin = api.nvim_get_current_win()
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
-  local cwd = config.autochdir and not fresh and fn.getcwd() or nil
+  local cwd = config.autochdir and not fresh and utils.cwd() or nil
   local command, shell
   if fresh then
-    term.dir = job.resolve_dir(term.dir)
+    term.dir = job.resolve_dir(term.dir, term.dir == term._resolved_dir)
+    term._resolved_dir = term.dir
     command, shell = job.prepare(term)
     term.bufnr = ui.create_buf()
   end
@@ -537,9 +539,13 @@ end
 ---@return Terminal
 ---@return boolean
 function M.get_or_create_term(num, dir, direction, name)
-  if dir ~= nil then dir = job.resolve_dir(dir) end
   local term = M.get(num, true)
-  if term then return term, false end
+  if term then
+    -- A supplied directory must be valid even when reusing a shell.
+    -- Only change_dir may redirect it. Fresh jobs resolve once in start().
+    if dir ~= nil then job.resolve_dir(dir, dir == term._resolved_dir) end
+    return term, false
+  end
   return Terminal:new({ id = num, dir = dir, direction = direction, display_name = name }), true
 end
 

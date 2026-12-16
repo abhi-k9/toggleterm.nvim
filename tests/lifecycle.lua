@@ -73,6 +73,71 @@ local function checkpoint(stage)
   if vim.g.lifecycle_attached then vim.rpcnotify(1, "nvim_exec_lua", "print(...)", { stage }) end
 end
 local tested = {}
+-- Exercise Win32's eager parent folding on an actual drive. Junctions
+-- allow the same test on runners without symlink creation privileges.
+local function directories()
+  local windows = fn.has("win32") == 1
+  local function native(path)
+    if windows then return (path:gsub("/", "\\")) end
+    return path
+  end
+  local target, sibling = tmp .. "/other/src", tmp .. "/src"
+  fn.mkdir(tmp .. "/other/build", "p")
+  fn.mkdir(target, "p")
+  fn.mkdir(sibling, "p")
+  fn.writefile({ "target" }, target .. "/marker.txt")
+  fn.writefile({ "sibling" }, sibling .. "/marker.txt")
+  assert(uv.fs_symlink(native(tmp .. "/other/build"), native(tmp .. "/alias"), {
+    dir = true,
+    junction = windows,
+  }))
+  local function run(path)
+    local read = windows and "type" or "cat"
+    vim.cmd(
+      ('91TermExec cmd="%s marker.txt > actual.txt" dir="%s" open=0'):format(read, native(path))
+    )
+  end
+  local ok, err = pcall(run, tmp .. "/missing/../src")
+  assert(not ok and tostring(err):find("invalid working directory") and not terms.get(91))
+  run(tmp .. "/alias/../src")
+  local term = assert(terms.get(91))
+  wait_for(
+    function() return read_marker(target .. "/actual.txt")[1] == "target" end,
+    "wrong parent"
+  )
+  assert(fn.filereadable(sibling .. "/actual.txt") == 0)
+  local literal = tmp .. "/λ [1] % #"
+  fn.mkdir(literal)
+  fn.writefile({ "literal" }, literal .. "/marker.txt")
+  term:change_dir(native(literal))
+  term:write((windows and "type" or "cat") .. " marker.txt > moved.txt")
+  wait_for(function() return read_marker(literal .. "/moved.txt")[1] == "literal" end, "wrong cd")
+  term:shutdown()
+
+  vim.cmd.split()
+  vim.cmd.lcd(fn.fnameescape(sibling))
+  local editor = api.nvim_get_current_win()
+  vim.cmd.split()
+  local other = api.nvim_get_current_win()
+  vim.cmd.lcd(fn.fnameescape(target))
+  api.nvim_set_current_win(editor)
+  assert(fn.delete(target .. "/actual.txt") == 0)
+  api.nvim_win_call(other, function()
+    -- Drive-relative paths on the current drive follow the invoking
+    -- window as well, even while the process cwd is the editor window's.
+    local drive = windows and assert(target:match("^%a:")) or ""
+    run(drive .. ".")
+  end)
+  wait_for(
+    function() return read_marker(target .. "/actual.txt")[1] == "target" end,
+    "wrong window"
+  )
+  assert(fn.filereadable(sibling .. "/actual.txt") == 0)
+  assert(terms.get(91)):shutdown()
+  api.nvim_win_close(other, true)
+  api.nvim_win_close(editor, true)
+end
+
 local function test()
   local editor = api.nvim_get_current_win()
   local buffers = #api.nvim_list_bufs()
@@ -168,6 +233,8 @@ local function test()
     direction = "float",
     shell = fn.has("win32") == 1 and "cmd.exe" or "/bin/sh",
   })
+  checkpoint("checking directory traversal")
+  directories()
   checkpoint("starting background shell")
   local old_cwd = fn.getcwd()
   vim.cmd.lcd(fn.fnameescape(tmp))

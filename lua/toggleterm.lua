@@ -45,6 +45,8 @@ end
 ---@param name string?
 local function smart_toggle(size, dir, direction, name)
   local has_open, windows = ui.find_open_windows()
+  -- A group toggle can bypass get_or_create_term entirely.
+  if dir and (has_open or #ui.get_terminal_view().terminals > 0) then job.resolve_dir(dir) end
   if not has_open then
     if not ui.open_terminal_view(size, direction, true) then
       local term_id = terms.get_toggled_id()
@@ -171,8 +173,11 @@ function M.exec(cmd, num, size, dir, direction, name, go_back, open)
     }
   validate_options(opts)
   local id = opts.id and opts.id > 0 and opts.id or terms.get_toggled_id(nil, true)
-  local term = terms.get_or_create_term(id, opts.dir, opts.direction, opts.name)
+  local term, created = terms.get_or_create_term(id, opts.dir, opts.direction, opts.name)
   if term.exit_code ~= nil then job.assert_running(term) end
+  -- Reuse keeps the shell's directory. Check its last known location
+  -- before opening a window or sending input, even with a new valid dir.
+  if not created and term.dir ~= opts.dir then job.resolve_dir(term.dir, true) end
   if opts.open == false then
     term:spawn()
     term:write(cmd)
@@ -241,7 +246,6 @@ function M.new(size, dir, direction, name) M.toggle(terms.next_id(), size, dir, 
 --- @param name string?
 function M.toggle(count, size, dir, direction, name)
   validate_options({ id = count, size = size, dir = dir, direction = direction, name = name })
-  if dir and (not count or count == 0) then dir = job.resolve_dir(dir) end
   if count and count >= 1 then
     toggle_nth_term(count, size, dir, direction, name)
   else
@@ -311,7 +315,7 @@ local function setup_autocommands()
                   job_id = vim.b[buf].terminal_job_id,
                   tabpage = ui.scope_tabpage() or api.nvim_get_current_tabpage(),
                   direction = ui.guess_direction(),
-                  dir = fn.getcwd(),
+                  dir = utils.cwd(),
                   -- The POSIX launcher uses exec to keep the shell at
                   -- the tracked PID. Keep the original label on restore.
                   name = name:match("//%d+:exec ([%w_./][%w_./+%-]*);#toggleterm#%d+$")

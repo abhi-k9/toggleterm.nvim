@@ -61,25 +61,36 @@ end
 ---@return TerminalView
 function M.get_terminal_view() return state().toggleterm_view or { terminals = {} } end
 
--- A reused editor split can have a perfectly valid handle and a different buffer.
+-- Use this exact check for a captured window, especially after a user
+-- callback. Looking for another view would redirect the pending operation.
+function M.shows_buffer(win, buf)
+  return win ~= nil and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf
+end
+
+-- A window can display the terminal again after a cached miss, even with
+-- the same handle. A manual :split alone must not displace a valid owner.
+function M.enter_window(term)
+  missing_window[term.id] = nil
+  if not M.shows_buffer(term.window, term.bufnr) then term.window = api.nvim_get_current_win() end
+end
+
 function M.owns_window(term)
-  if not term.window then return false end
-  if api.nvim_win_is_valid(term.window) then
-    return api.nvim_win_get_buf(term.window) == term.bufnr
+  local win, buf = term.window, term.bufnr
+  if not win then return false end
+  if M.shows_buffer(win, buf) then return true end
+  -- Neither closing the original split nor giving it another buffer
+  -- necessarily fires BufEnter in a surviving duplicate. Search once on
+  -- loss, never once per output chunk from a hidden shell.
+  if missing_window[term.id] == win or terminals[term.id] ~= term then return false end
+  if not buf or not api.nvim_buf_is_valid(buf) then return false end
+  local views = vim.fn.win_findbuf(buf)
+  if #views == 0 then
+    missing_window[term.id] = win
+    return false
   end
-  -- Closing the tracked split while a duplicate is current doesn't fire
-  -- BufEnter for the survivor. Recover once per lost handle. Cache a miss
-  -- too, so subsequent output from a hidden shell never scans windows.
-  if missing_window[term.id] == term.window then return false end
-  if term.bufnr and api.nvim_buf_is_valid(term.bufnr) and terminals[term.id] == term then
-    local survivor = vim.fn.win_findbuf(term.bufnr)[1]
-    if survivor then
-      term.window = survivor
-      return true
-    end
-    missing_window[term.id] = term.window
-  end
-  return false
+  local current = api.nvim_get_current_win()
+  term.window = vim.tbl_contains(views, current) and current or views[1]
+  return true
 end
 
 ---IDs may have holes after a wipe. Reserve a number only at process startup.

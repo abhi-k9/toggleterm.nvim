@@ -138,6 +138,31 @@ local function directories()
   api.nvim_win_close(editor, true)
 end
 
+-- Run against the actual shell on each OS, after its marker proves it
+-- is ready. Keep an unsaved file in the original window throughout.
+local function surviving_view(term)
+  local tracked, job, buf = term.window, term.job_id, term.bufnr
+  vim.cmd.split()
+  local survivor = api.nvim_get_current_win()
+  local draft = api.nvim_create_buf(true, false)
+  api.nvim_win_set_buf(tracked, draft)
+  api.nvim_buf_set_lines(draft, 0, -1, false, { "unsaved draft" })
+  local total = #api.nvim_list_wins()
+  assert(term:is_open() and term:is_focused())
+  vim.cmd(term.id .. "TermFocus")
+  assert(api.nvim_get_current_win() == survivor and #api.nvim_list_wins() == total)
+  assert(vim.deep_equal(fn.win_findbuf(buf), { survivor }))
+  vim.cmd(term.id .. "TermHide")
+  assert(#fn.win_findbuf(buf) == 0)
+  vim.cmd(term.id .. "TermFocus")
+  assert(term:is_focused() and term.job_id == job and term.bufnr == buf)
+  assert(fn.jobwait({ job }, 0)[1] == -1)
+  assert(api.nvim_win_get_buf(tracked) == draft and vim.bo[draft].modified)
+  assert(api.nvim_buf_get_lines(draft, 0, 1, false)[1] == "unsaved draft")
+  api.nvim_win_close(tracked, true)
+  api.nvim_buf_delete(draft, { force = true })
+end
+
 local function test()
   local editor = api.nvim_get_current_win()
   local buffers = #api.nvim_list_bufs()
@@ -214,6 +239,7 @@ local function test()
         )
         assert(term.name == shell and terms.identify(api.nvim_buf_get_name(term.bufnr)) == term.id)
       end
+      surviving_view(term)
       term:write("exit")
       wait_for(function() return term.exit_code ~= nil end, "no exit from " .. shell)
       assert(terms.get(term.id) == term and term:is_open(), shell)

@@ -8,6 +8,110 @@ describe("Job ownership", function()
   before_each(function() plugin.setup({ start_in_insert = false }) end)
   after_each(reset)
 
+  it("recognizes a background view after a cached miss without moving focus", function()
+    local editor = api.nvim_get_current_win()
+    local t = Terminal:new({ hidden = true }):toggle()
+    t:close()
+    assert.is_false(t:is_open())
+    local view = api.nvim_open_win(t.bufnr, false, { split = "below" })
+    assert.is_true(t:is_open())
+    assert.is_false(t:is_focused())
+    assert.equals(editor, api.nvim_get_current_win())
+    vim.cmd(t.id .. "TermFocus")
+    assert.equals(view, api.nvim_get_current_win())
+    assert.same({ view }, fn.win_findbuf(t.bufnr))
+  end)
+
+  it("does not redirect an in-flight hide when a close hook repurposes its target", function()
+    local draft = api.nvim_create_buf(true, false)
+    local t = Terminal:new({
+      on_close = function(self)
+        api.nvim_win_set_buf(self.window, draft)
+        api.nvim_buf_set_lines(draft, 0, -1, false, { "hook edit" })
+      end,
+    }):toggle()
+    local tracked, job = t.window, t.job_id
+    vim.cmd.split()
+    local other = api.nvim_get_current_win()
+    t:close()
+    t.on_close = nil
+    assert.same({ other }, fn.win_findbuf(t.bufnr))
+    assert.equals(other, api.nvim_get_current_win())
+    assert.is_true(t:is_focused())
+    assert.equals(draft, api.nvim_win_get_buf(tracked))
+    assert.is_true(vim.bo[draft].modified)
+    assert.equals(-1, fn.jobwait({ job }, 0)[1])
+    api.nvim_win_close(tracked, true)
+    api.nvim_buf_delete(draft, { force = true })
+  end)
+
+  it("recovers retained output without replacing the job or the editor", function()
+    local t = Terminal:new({ id = 3, cmd = "echo retained && exit 7", close_on_exit = false })
+      :toggle()
+    assert.is_true(vim.wait(3000, function() return t.exit_code == 7 end))
+    local original, buf, job = t.window, t.bufnr, t.job_id
+    vim.cmd.split()
+    local other = api.nvim_get_current_win()
+    local draft = api.nvim_create_buf(true, false)
+    api.nvim_win_set_buf(original, draft)
+    api.nvim_buf_set_lines(draft, 0, -1, false, { "saved elsewhere" })
+    api.nvim_set_current_win(original)
+    t:focus()
+    assert.equals(other, api.nvim_get_current_win())
+    vim.cmd("3TermHide")
+    assert.same({}, fn.win_findbuf(buf))
+    vim.cmd("3TermFocus")
+    assert.same({ job, buf, 7 }, { t.job_id, t.bufnr, t.exit_code })
+    assert.equals("retained", api.nvim_buf_get_lines(buf, 0, 1, false)[1])
+    assert.equals(draft, api.nvim_win_get_buf(original))
+    assert.is_true(vim.bo[draft].modified)
+    api.nvim_win_close(original, true)
+    api.nvim_buf_delete(draft, { force = true })
+  end)
+
+  it("bounds hidden output searches and forgets a miss when the same window is reused", function()
+    local chunks = 0
+    local t =
+      Terminal
+        :new({ hidden = true, auto_scroll = true, on_stdout = function() chunks = chunks + 1 end })
+        :toggle()
+    local tracked, job = t.window, t.job_id
+    local draft = api.nvim_create_buf(true, false)
+    api.nvim_win_set_buf(tracked, draft)
+    local find, scans = fn.win_findbuf, 0
+    fn.win_findbuf = function(buf)
+      if buf == t.bufnr then scans = scans + 1 end
+      return find(buf)
+    end
+    local ok, err = pcall(function()
+      assert.is_false(t:is_open())
+      for _ = 1, 12 do
+        local previous = chunks
+        fn.chansend(job, "echo streaming\n")
+        assert.is_true(vim.wait(2000, function() return chunks > previous end, 5))
+        assert.is_false(t:is_open())
+      end
+      assert.is_true(scans <= 1)
+      for _ = 1, 12 do
+        api.nvim_win_set_buf(tracked, t.bufnr)
+        assert.is_true(t:is_open())
+        vim.cmd.split()
+        local survivor = api.nvim_get_current_win()
+        api.nvim_win_set_buf(tracked, draft)
+        assert.is_true(t:is_focused())
+        assert.equals(survivor, t.window)
+        vim.cmd(t.id .. "TermHide")
+        assert.is_false(t:is_open())
+        api.nvim_set_current_win(tracked)
+      end
+    end)
+    fn.win_findbuf = find
+    assert(ok, err)
+    assert.equals(-1, fn.jobwait({ job }, 0)[1])
+    api.nvim_win_close(tracked, true)
+    api.nvim_buf_delete(draft, { force = true })
+  end)
+
   it("leaves retained output and the window intact on a failed restart", function()
     local t = Terminal:new({ cmd = "echo saved && exit 7", close_on_exit = false }):toggle()
     assert.is_true(vim.wait(3000, function() return t.exit_code == 7 end))

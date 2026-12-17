@@ -206,7 +206,9 @@ function Terminal:close()
   self._closing = true
   local ok, err = pcall(function()
     if self.on_close then self:on_close() end
-    if self.bufnr ~= buf or self.window ~= win or not self:is_open() then return end
+    if self.bufnr ~= buf or self.window ~= win or not registry.shows_buffer(win, buf) then
+      return
+    end
     local focused = self:is_focused()
     ui.close(self)
     if focused then

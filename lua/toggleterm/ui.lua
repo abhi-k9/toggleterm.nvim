@@ -429,11 +429,7 @@ function M.close_and_save_terminal_view(windows)
   -- record just one ID and run the close hook once for the terminal.
   for _, item in ipairs(windows) do
     local term = terms.get(item.term_id)
-    if
-      term
-      and api.nvim_win_is_valid(item.window)
-      and api.nvim_win_get_buf(item.window) == term.bufnr
-    then
+    if term and terms.shows_buffer(item.window, term.bufnr) then
       term.window = item.window
       if not seen[term.id] then
         seen[term.id] = true

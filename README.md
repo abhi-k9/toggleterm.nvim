@@ -397,8 +397,17 @@ terminals adopts the job. For example, close a project tab, then run
 
 In global scope, opening a new split can place it alongside a terminal in
 another tab. Switching to tab scope uses the tab that received the split.
-If you duplicate a terminal with `:split` and close the original window,
-`:TermFocus` can return to the surviving view without creating another split.
+If you duplicate a terminal with `:split` and close the original window or
+use it to edit a file, `:TermFocus` and `:TermSelect` reuse the surviving
+view. If several copies remain, recovery prefers the current one.
+`:TermHide` hides the tracked terminal view and leaves the editing window
+and its unsaved changes alone. The same rules apply to retained output.
+
+For example, run `:3ToggleTerm direction=horizontal`, then `:split`.
+Switch the original split to a file and run `:3TermFocus`. The shell keeps
+its process and output. If the surviving split is in another tab, its
+toggle history follows that tab. An unnumbered `:ToggleTerm` hides all
+listed copies in scope and restores one view per terminal.
 
 ### Sending lines to the terminal
 

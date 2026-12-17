@@ -46,6 +46,20 @@ original channel and buffer. Check both before changing exit state and again
 after a user hook that may replace the process. `BufWipeout` removes only
 the registration for the matching object.
 
+Window handles can outlive their association with a terminal. After a
+manual `:split`, replacing the original window's buffer may leave the
+duplicate current without another `BufEnter`. The registry checks the
+tracked buffer first, searches once on loss and caches an unsuccessful
+search until the terminal is displayed again. `BufWinEnter` also covers
+views opened without entering them.
+
+Use `term:is_open()` to discover a surviving view. It may update
+`term.window`. After a user callback, compare the captured window and
+buffer with `registry.shows_buffer(win, buf)` before closing or replacing
+anything. A close request must stay with its original target.
+See [ownership tests](tests/ownership_spec.lua) and the
+[window benchmark](BENCHMARKS.md#surviving-window-recovery).
+
 To inspect a terminal in that session, run `:lua print(vim.inspect(require("toggleterm.terminal").get(1)))`. Compare `job_id`, `bufnr` and `window` before and after hiding and reopening it. IDs are shared across tabs. With `scope = "tab"`, the owning tab determines which terminals appear in navigation and which view an unnumbered toggle restores.
 
 ## Where to make a change

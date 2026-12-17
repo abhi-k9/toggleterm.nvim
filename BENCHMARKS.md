@@ -95,3 +95,32 @@ mkdir "$tmp/project"
 git worktree remove "$tmp/baseline"
 rm -rf -- "$tmp"
 ```
+
+## Surviving window recovery
+
+Compared `c3c4a5e` and `698ff04` in 41 paired samples with alternating
+order on Linux x86-64 and Neovim 0.13.0. Each sample used a fresh editor
+with eight editing windows and a live shell split. The hidden case changed
+that split to an editing buffer while the same shell continued running.
+Each cell gives **median / p95 / min–max**, in milliseconds per batch.
+
+| Batch | Before | After |
+| --- | --- | --- |
+| Active, 100 shell round trips | 4.494 / 6.196 / 3.707–7.458 | 4.366 / 6.401 / 3.710–8.601 |
+| Hidden, 100 shell round trips | 2.906 / 3.723 / 2.238–4.189 | 2.870 / 3.841 / 2.288–11.131 |
+| Active, 10,000 visibility checks | 0.735 / 0.890 / 0.647–0.975 | 0.781 / 1.102 / 0.579–2.128 |
+| Hidden, 10,000 visibility checks | 0.737 / 1.169 / 0.642–1.533 | 0.861 / 1.104 / 0.636–1.246 |
+
+The initial lookup after the buffer change added one `win_findbuf` search.
+The baseline skipped that search and could overlook a surviving duplicate.
+Both versions did zero additional window searches during output or repeated
+checks. Median lookup costs rose by about 5 ns when visible and 12 ns when
+hidden. Shell times include PTY scheduling and show variable tails.
+
+Run the same driver against each checkout from the updated tree. Alternate
+the command order between pairs. Each invocation emits one JSON record.
+
+```sh
+nvim --headless -u NONE -i NONE -l tests/window_benchmark.lua /path/to/baseline
+nvim --headless -u NONE -i NONE -l tests/window_benchmark.lua
+```

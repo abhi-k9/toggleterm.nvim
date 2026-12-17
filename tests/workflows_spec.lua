@@ -184,6 +184,41 @@ describe("Terminal workflows", function()
     assert.equals(1, scans)
   end)
 
+  for _, scope in ipairs({ "global", "tab" }) do
+    it(
+      "keeps a recovered split and its group in the surviving tab in " .. scope .. " scope",
+      function()
+        toggleterm.setup({ scope = scope, start_in_insert = false })
+        local t = Terminal:new({ id = 3, direction = "horizontal" }):toggle()
+        local tracked, job = t.window, t.job_id
+        local draft = api.nvim_create_buf(true, false)
+        vim.cmd.tabnew()
+        local tab, editor = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
+        vim.cmd.split()
+        api.nvim_win_set_buf(0, t.bufnr)
+        local other = api.nvim_get_current_win()
+        api.nvim_win_set_buf(tracked, draft)
+        api.nvim_buf_set_lines(draft, 0, -1, false, { "left in the first tab" })
+        api.nvim_set_current_win(editor)
+        if scope == "tab" then assert.same({ t }, terms.get_all(false, tab)) end
+        vim.cmd("3TermFocus")
+        assert.equals(other, api.nvim_get_current_win())
+        assert.equals(tab, t.tabpage)
+        vim.cmd("ToggleTerm")
+        assert.equals(editor, api.nvim_get_current_win())
+        assert.is_false(t:is_open())
+        vim.cmd("ToggleTerm")
+        assert.equals(tab, api.nvim_get_current_tabpage())
+        assert.is_true(t:is_focused())
+        assert.equals(job, t.job_id)
+        assert.equals(1, #terms.get_all(true))
+        assert.equals(draft, api.nvim_win_get_buf(tracked))
+        assert.is_true(vim.bo[draft].modified)
+        api.nvim_buf_delete(draft, { force = true })
+      end
+    )
+  end
+
   it("keeps a reused editor split and focus when its old job exits", function()
     local term = Terminal:new():toggle()
     local win = term.window

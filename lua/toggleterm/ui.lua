@@ -365,6 +365,16 @@ end
 local function close_split(term)
   local focused = term:is_focused()
   local origin = term._origin or M.get_origin_window()
+  -- A recovered split has no explicit origin. Its fallback may come
+  -- from a different tab in global scope.
+  if
+    not term._origin
+    and origin
+    and api.nvim_win_is_valid(origin)
+    and api.nvim_win_get_tabpage(origin) ~= api.nvim_win_get_tabpage(term.window)
+  then
+    origin = nil
+  end
   if config.persist_size then M.save_window_size(term.direction, term.window) end
   api.nvim_win_close(term.window, true)
   if focused and origin and api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end
@@ -450,7 +460,7 @@ function M.close_and_save_terminal_view(windows)
   for _, item in ipairs(windows) do
     local term = terms.get(item.term_id)
     if term and terms.shows_buffer(item.window, term.bufnr) then
-      term.window = item.window
+      terms.adopt_window(term, item.window)
       if not seen[term.id] then
         seen[term.id] = true
         terminals[#terminals + 1] = term.id

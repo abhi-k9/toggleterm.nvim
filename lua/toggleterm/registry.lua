@@ -16,11 +16,15 @@ local missing_window = {}
 -- can change without a registration. Never hand the cached list to a caller.
 local ordered
 
-function M.scope_tabpage()
-  if config.scope ~= "tab" then return nil end
-  local owner = vim.t.toggleterm_owner
+local function owner_tab(tab)
+  local owner = vim.t[tab].toggleterm_owner
   if owner and api.nvim_tabpage_is_valid(owner) then return owner end
-  return api.nvim_get_current_tabpage()
+  return tab
+end
+
+function M.scope_tabpage()
+  if config.scope == "tab" then return owner_tab(api.nvim_get_current_tabpage()) end
+  return nil
 end
 
 -- Neovim releases the tab variables when the tab closes.
@@ -67,11 +71,27 @@ function M.shows_buffer(win, buf)
   return win ~= nil and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf
 end
 
+-- A split may have moved to another tab while its original tab stayed
+-- open. Returning to the old origin on close would save the group there.
+-- A dedicated terminal tab still belongs to the tab that launched it.
+function M.adopt_window(term, win)
+  missing_window[term.id] = nil
+  term.window = win
+  if term:is_split() then
+    local tab = owner_tab(api.nvim_win_get_tabpage(win))
+    if tab ~= term.tabpage then
+      term.tabpage, term._origin = tab, nil
+    end
+  end
+end
+
 -- A window can display the terminal again after a cached miss, even with
 -- the same handle. A manual :split alone must not displace a valid owner.
 function M.enter_window(term)
   missing_window[term.id] = nil
-  if not M.shows_buffer(term.window, term.bufnr) then term.window = api.nvim_get_current_win() end
+  if not M.shows_buffer(term.window, term.bufnr) then
+    M.adopt_window(term, api.nvim_get_current_win())
+  end
 end
 
 function M.owns_window(term)
@@ -89,7 +109,7 @@ function M.owns_window(term)
     return false
   end
   local current = api.nvim_get_current_win()
-  term.window = vim.tbl_contains(views, current) and current or views[1]
+  M.adopt_window(term, vim.tbl_contains(views, current) and current or views[1])
   return true
 end
 
@@ -144,6 +164,9 @@ end
 -- a lookup in a TabEnter callback before a scheduled TabClosed handler could run.
 local function in_scope(term, tab)
   if not tab then return true end
+  -- A picker can be the first lookup after a split moved. Recover before
+  -- filtering on its old owner, even if that tab is still valid.
+  if term.window and term:is_split() then M.owns_window(term) end
   if not term.tabpage or not api.nvim_tabpage_is_valid(term.tabpage) then
     term.tabpage = M.owns_window(term) and api.nvim_win_get_tabpage(term.window)
       or M.scope_tabpage()

@@ -206,7 +206,9 @@ function Terminal:close()
   self._closing = true
   local ok, err = pcall(function()
     if self.on_close then self:on_close() end
-    if self.bufnr ~= buf or self.window ~= win or not self:is_open() then return end
+    if self.bufnr ~= buf or self.window ~= win or not registry.shows_buffer(win, buf) then
+      return
+    end
     local focused = self:is_focused()
     ui.close(self)
     if focused then
@@ -459,7 +461,7 @@ local function start(term, show, size, previous, keep_dir, empty_layout)
     end
   end)
   if not ok then
-    if show and term.window and term.window ~= origin and api.nvim_win_is_valid(term.window) then
+    if show and term.window ~= origin and registry.shows_buffer(term.window, term.bufnr) then
       api.nvim_win_close(term.window, true)
     end
     if fresh then

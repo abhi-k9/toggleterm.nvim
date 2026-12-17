@@ -16,11 +16,15 @@ local missing_window = {}
 -- can change without a registration. Never hand the cached list to a caller.
 local ordered
 
-function M.scope_tabpage()
-  if config.scope ~= "tab" then return nil end
-  local owner = vim.t.toggleterm_owner
+local function owner_tab(tab)
+  local owner = vim.t[tab].toggleterm_owner
   if owner and api.nvim_tabpage_is_valid(owner) then return owner end
-  return api.nvim_get_current_tabpage()
+  return tab
+end
+
+function M.scope_tabpage()
+  if config.scope == "tab" then return owner_tab(api.nvim_get_current_tabpage()) end
+  return nil
 end
 
 -- Neovim releases the tab variables when the tab closes.
@@ -61,25 +65,52 @@ end
 ---@return TerminalView
 function M.get_terminal_view() return state().toggleterm_view or { terminals = {} } end
 
--- A reused editor split can have a perfectly valid handle and a different buffer.
-function M.owns_window(term)
-  if not term.window then return false end
-  if api.nvim_win_is_valid(term.window) then
-    return api.nvim_win_get_buf(term.window) == term.bufnr
-  end
-  -- Closing the tracked split while a duplicate is current doesn't fire
-  -- BufEnter for the survivor. Recover once per lost handle. Cache a miss
-  -- too, so subsequent output from a hidden shell never scans windows.
-  if missing_window[term.id] == term.window then return false end
-  if term.bufnr and api.nvim_buf_is_valid(term.bufnr) and terminals[term.id] == term then
-    local survivor = vim.fn.win_findbuf(term.bufnr)[1]
-    if survivor then
-      term.window = survivor
-      return true
+-- Use this exact check for a captured window, especially after a user
+-- callback. Looking for another view would redirect the pending operation.
+function M.shows_buffer(win, buf)
+  return win ~= nil and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf
+end
+
+-- A split may have moved to another tab while its original tab stayed
+-- open. Returning to the old origin on close would save the group there.
+-- A dedicated terminal tab still belongs to the tab that launched it.
+function M.adopt_window(term, win)
+  missing_window[term.id] = nil
+  term.window = win
+  if term:is_split() then
+    local tab = owner_tab(api.nvim_win_get_tabpage(win))
+    if tab ~= term.tabpage then
+      term.tabpage, term._origin = tab, nil
     end
-    missing_window[term.id] = term.window
   end
-  return false
+end
+
+-- A window can display the terminal again after a cached miss, even with
+-- the same handle. A manual :split alone must not displace a valid owner.
+function M.enter_window(term)
+  missing_window[term.id] = nil
+  if not M.shows_buffer(term.window, term.bufnr) then
+    M.adopt_window(term, api.nvim_get_current_win())
+  end
+end
+
+function M.owns_window(term)
+  local win, buf = term.window, term.bufnr
+  if not win then return false end
+  if M.shows_buffer(win, buf) then return true end
+  -- Neither closing the original split nor giving it another buffer
+  -- necessarily fires BufEnter in a surviving duplicate. Search once on
+  -- loss, never once per output chunk from a hidden shell.
+  if missing_window[term.id] == win or terminals[term.id] ~= term then return false end
+  if not buf or not api.nvim_buf_is_valid(buf) then return false end
+  local views = vim.fn.win_findbuf(buf)
+  if #views == 0 then
+    missing_window[term.id] = win
+    return false
+  end
+  local current = api.nvim_get_current_win()
+  M.adopt_window(term, vim.tbl_contains(views, current) and current or views[1])
+  return true
 end
 
 ---IDs may have holes after a wipe. Reserve a number only at process startup.
@@ -133,6 +164,9 @@ end
 -- a lookup in a TabEnter callback before a scheduled TabClosed handler could run.
 local function in_scope(term, tab)
   if not tab then return true end
+  -- A picker can be the first lookup after a split moved. Recover before
+  -- filtering on its old owner, even if that tab is still valid.
+  if term.window and term:is_split() then M.owns_window(term) end
   if not term.tabpage or not api.nvim_tabpage_is_valid(term.tabpage) then
     term.tabpage = M.owns_window(term) and api.nvim_win_get_tabpage(term.window)
       or M.scope_tabpage()

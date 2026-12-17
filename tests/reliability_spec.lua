@@ -141,6 +141,38 @@ describe("Terminal reliability", function()
     assert.equals(2, #api.nvim_list_wins())
   end)
 
+  for _, abort in ipairs({ false, true }) do
+    it(
+      "preserves a repurposed split when its size callback " .. (abort and "fails" or "returns"),
+      function()
+        local editor, draft = api.nvim_get_current_win(), api.nvim_create_buf(true, false)
+        local changed
+        toggle.setup({
+          persist_size = false,
+          size = function()
+            changed = api.nvim_get_current_win()
+            api.nvim_win_set_buf(changed, draft)
+            api.nvim_buf_set_lines(draft, 0, -1, false, { "during open" })
+            if abort then error("size aborted") end
+            return 8
+          end,
+        })
+        local term = Terminal:new({ direction = "horizontal" })
+        term:spawn()
+        local job, buf = term.job_id, term.bufnr
+        assert.has_error(function() term:open() end)
+        assert.equals(editor, api.nvim_get_current_win())
+        assert.equals(draft, api.nvim_win_get_buf(changed))
+        assert.is_true(vim.bo[draft].modified)
+        assert.same({ "during open" }, api.nvim_buf_get_lines(draft, 0, -1, false))
+        assert.same({}, fn.win_findbuf(buf))
+        assert.equals(job, term.job_id)
+        assert.equals(-1, fn.jobwait({ job }, 0)[1])
+        api.nvim_buf_delete(draft, { force = true })
+      end
+    )
+  end
+
   it("does not replace unsaved edits in a file called new", function()
     vim.cmd.cd(temp)
     vim.cmd("edit new")

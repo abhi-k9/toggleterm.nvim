@@ -9,6 +9,7 @@ local fn = vim.fn
 local utils = require("toggleterm.utils")
 local constants = require("toggleterm.constants")
 local config = require("toggleterm.config")
+local registry = require("toggleterm.registry")
 local ui = require("toggleterm.ui")
 local job = require("toggleterm.job")
 local terms = require("toggleterm.terminal")
@@ -94,13 +95,13 @@ local function close_last_window(term)
   return false
 end
 
-local function handle_term_enter()
+local function handle_term_enter(event)
   local _, term = terms.identify()
-  if term then
-    -- A manual :buffer command can move a terminal out of its old window.
-    if not term:is_open() and term.bufnr == api.nvim_get_current_buf() then
-      term.window = api.nvim_get_current_win()
-    end
+  if term and term.bufnr == event.buf then
+    -- A non-entering nvim_open_win() only fires BufWinEnter. Record its
+    -- view without treating it as a focus change or switching modes.
+    registry.enter_window(term)
+    if event.event == "BufWinEnter" then return end
     if not term.hidden then ui.set_last_focus(term.id) end
     -- Other plugins can reset the filetype while the buffer is hidden.
     if vim.bo[term.bufnr].filetype ~= constants.FILETYPE then term:__set_ft_options() end
@@ -280,7 +281,7 @@ local function setup_autocommands()
   -- registry ownership in each handler, including for debugger terminals.
   local toggleterm_pattern = "term://*"
 
-  api.nvim_create_autocmd("BufEnter", {
+  api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
     pattern = toggleterm_pattern,
     group = AUGROUP,
     nested = true, -- this is necessary in case the buffer is the last

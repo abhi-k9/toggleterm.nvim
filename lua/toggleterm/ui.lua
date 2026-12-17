@@ -144,8 +144,7 @@ function M.hl_term(term)
   utils.wo_setlocal(window, "winhighlight", value)
 end
 
--- The caller owns the buffer and records the window as soon as it exists
--- so an error in a size callback can be rolled back safely.
+-- The caller has checked the new window is still available for attachment.
 local function attach(term)
   api.nvim_win_set_buf(term.window, term.bufnr)
   term:__set_options()
@@ -233,7 +232,14 @@ function M._resolve_size(size, term)
   elseif type(size) == "number" then
     return size
   elseif term and type(size) == "function" then
-    return size(term)
+    local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+    local resolved = size(term)
+    -- A size provider can run arbitrary editor commands. Never apply its
+    -- result to another window or a buffer installed by the callback.
+    if api.nvim_get_current_win() ~= win or not terms.shows_buffer(win, buf) then
+      error("ToggleTerm: the window changed while resolving the split size", 0)
+    end
+    return resolved
   end
   utils.notify(fmt('The input %s is not of type "number" or "function".', size), "error")
 end
@@ -297,6 +303,7 @@ function M.open_split(size, term, previous, empty_layout)
     if #windows > 0 then split_win = windows[#windows].window end
   end
   local commands = split_commands[term.direction]
+  local inherited = api.nvim_win_get_buf(split_win or 0)
 
   if split_win then
     -- Split the last terminal in the discovered layout so the new terminal
@@ -314,11 +321,24 @@ function M.open_split(size, term, previous, empty_layout)
     vim.cmd(commands.new)
   end
 
-  term.window = api.nvim_get_current_win()
+  local win = api.nvim_get_current_win()
+  if not terms.shows_buffer(win, inherited) then
+    error("ToggleTerm: the new split was repurposed before attachment", 0)
+  end
+  term.window = win
   -- Global placement follows an existing terminal even across tabs. Keep
   -- that placement if the user later switches to tab-scoped navigation.
   if config.scope ~= "tab" then term.tabpage = api.nvim_get_current_tabpage() end
-  M.resize_split(term, size)
+  -- Until attachment we own only the extra view of the inherited buffer.
+  -- A failed callback may have put an unsaved draft in this split instead.
+  local ok, err = pcall(M.resize_split, term, size)
+  if not ok then
+    if terms.shows_buffer(win, inherited) then api.nvim_win_close(win, true) end
+    error(err, 0)
+  end
+  if term.window ~= win or not terms.shows_buffer(win, inherited) then
+    error("ToggleTerm: the new split was repurposed before attachment", 0)
+  end
   attach(term)
 end
 

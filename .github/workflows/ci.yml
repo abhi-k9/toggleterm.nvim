@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        neovim: [v0.12.0, v0.13.0]
+        neovim: [v0.12.0, v0.12.7, v0.13.0]
         os: [ubuntu-latest]
         include:
           - os: macos-latest
@@ -27,8 +27,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: rhysd/action-setup-vim@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1
         if: runner.os != 'Windows'
         with:
           version: ${{ matrix.neovim }}
@@ -66,31 +68,37 @@ jobs:
   stylua:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: JohnnyMorganz/stylua-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: v2.3.1
+          persist-credentials: false
+      - uses: JohnnyMorganz/stylua-action@76fd70c03e6340ceaf673366712db9b20560b402 # v5.0.0
+        with:
+          version: v2.7.0
           token: ${{ github.token }}
           args: --check --config-path=stylua.toml lua/ tests/
 
   luals:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check runtime types with LuaLS
         run: |
           mkdir "$RUNNER_TEMP/luals"
-          curl -fsSL --retry 3 https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-x64.tar.gz -o "$RUNNER_TEMP/luals.tar.gz"
-          echo "93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947  $RUNNER_TEMP/luals.tar.gz" | sha256sum --check
+          curl -fsSL --retry 3 https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-linux-x64.tar.gz -o "$RUNNER_TEMP/luals.tar.gz"
+          echo "a43117ea088ff99c5b312e57c2d491d5fe4d31c9014550778d95aee1e356a558  $RUNNER_TEMP/luals.tar.gz" | sha256sum --check
           tar xzf "$RUNNER_TEMP/luals.tar.gz" -C "$RUNNER_TEMP/luals"
           "$RUNNER_TEMP/luals/bin/lua-language-server" --check=lua --checklevel=Warning --configpath="$GITHUB_WORKSPACE/.luarc.json" --logpath="$RUNNER_TEMP/log"
 
   docs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Generate help from README.md
-        uses: kdheepak/panvimdoc@3ff7d8a4c9f0e09719ae3f2d2831f9f3e964680c
+        uses: kdheepak/panvimdoc@15695a1da392c3d863e764830ff5feacdcf592de
         with:
           vimdoc: toggleterm
           version: "Neovim >= 0.12.0"
@@ -115,9 +123,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          npx --yes release-please@17.12.0 release-pr --dry-run \
+          # release-please accepts a file path. Keep the token out of argv.
+          token_file=$(mktemp)
+          trap 'rm -f "$token_file"' EXIT
+          printf '%s' "$GH_TOKEN" > "$token_file"
+          unset GH_TOKEN
+          npx --yes release-please@17.13.1 release-pr --dry-run \
             --repo-url="$GITHUB_REPOSITORY" --target-branch=main \
-            --token="$GH_TOKEN" | tee "$RUNNER_TEMP/release-preview.txt"
+            --token="$token_file" | tee "$RUNNER_TEMP/release-preview.txt"
           echo "## Release preview" >> "$GITHUB_STEP_SUMMARY"
           sed -n '/^Would open/,$p' "$RUNNER_TEMP/release-preview.txt" >> "$GITHUB_STEP_SUMMARY"
 
@@ -132,7 +145,7 @@ jobs:
       pull-requests: write
       issues: write
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json

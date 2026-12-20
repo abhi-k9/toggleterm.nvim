@@ -121,6 +121,12 @@ nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
 nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
 ```
 
+After restoring a split, wait for the shell's new acknowledgement to appear
+in the terminal buffer before sending `exit`. A file or output callback can
+arrive before Neovim applies the queued resize. On Windows that resize can
+reach a closed ConPTY. On Linux, prefix the lifecycle command with
+`strace -f -e trace=ioctl` and check that no `TIOCSWINSZ` call returns `EBADF`.
+
 Keep the immediate write and shutdown adjacent in the lifecycle tests.
 Neovim 0.13 can stall during a pending PTY write. Limit explicit stop and
 poll to the same event-loop turn as the write. External buffer wipes skip

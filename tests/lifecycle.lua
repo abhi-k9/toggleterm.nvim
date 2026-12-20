@@ -163,6 +163,26 @@ local function surviving_view(term)
   api.nvim_buf_delete(draft, { force = true })
 end
 
+-- A split change queues a PTY resize. If the shell exits before the next
+-- terminal refresh, Neovim 0.13 can apply it to an already closed ConPTY.
+-- Wait for a new rendered frame. Only the shell can expand the marker, so
+-- input echo, a file write or an earlier prompt cannot satisfy this check.
+local function confirm_restored_view(term, bin, marker)
+  local variable = "$TT_VIEW_ACK"
+  if bin == "cmd.exe" then
+    variable = "%TT_VIEW_ACK%"
+  elseif bin == "powershell.exe" or bin == "pwsh" then
+    variable = "$env:TT_VIEW_ACK"
+  elseif bin == "nu" then
+    variable = "$env.TT_VIEW_ACK"
+  end
+  term:write("echo " .. variable)
+  wait_for(
+    function() return visible_text(term):gsub("\n", ""):find(marker, 1, true) ~= nil end,
+    "no output in the restored view from " .. bin
+  )
+end
+
 local function test()
   local editor = api.nvim_get_current_win()
   local buffers = #api.nvim_list_bufs()
@@ -172,8 +192,14 @@ local function test()
   for _, shell in ipairs(shells) do
     local bin = shell:match("^%S+")
     if fn.executable(bin) == 1 then
+      checkpoint("opening " .. bin)
       tt.setup({ shell = shell, start_in_insert = false })
-      local term = Terminal:new({ close_on_exit = false, dir = tmp }):toggle()
+      local marker = "restored-" .. fn.getpid() .. "-" .. (#tested + 1)
+      local term = Terminal:new({
+        close_on_exit = false,
+        dir = tmp,
+        env = { TT_VIEW_ACK = marker },
+      }):toggle()
       local token = "terminal" .. term.job_id
       -- Wait for actual subprocess output, not the echoed input line.
       local output = tmp .. "/" .. token
@@ -239,7 +265,10 @@ local function test()
         )
         assert(term.name == shell and terms.identify(api.nvim_buf_get_name(term.bufnr)) == term.id)
       end
+      checkpoint("restoring " .. bin)
       surviving_view(term)
+      confirm_restored_view(term, bin, marker)
+      checkpoint("exiting " .. bin)
       term:write("exit")
       wait_for(function() return term.exit_code ~= nil end, "no exit from " .. shell)
       assert(terms.get(term.id) == term and term:is_open(), shell)

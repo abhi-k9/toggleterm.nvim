@@ -68,11 +68,13 @@ end
 
 ---@param term Terminal
 function M.set_winbar(term)
-  if not term:is_open() or term:is_float() then return end
+  if term:is_float() or not term:is_open() then return end
+  local current = api.nvim_get_option_value("winbar", { win = term.window, scope = "local" })
+  if not config.winbar.enabled and current == "" then return end
   local value = fmt('%%{%%v:lua.require("toggleterm.ui").winbar(%d)%%}', term.id)
-  if config.winbar.enabled then
+  if config.winbar.enabled and current ~= value then
     utils.wo_setlocal(term.window, "winbar", value)
-  elseif vim.wo[term.window].winbar == value then
+  elseif not config.winbar.enabled and current == value then
     utils.wo_setlocal(term.window, "winbar", "")
   end
 end
@@ -152,6 +154,9 @@ function M.stopinsert() vim.cmd("stopinsert!") end
 ---@param buf integer
 ---@return boolean
 local function default_compare(buf)
+  -- Most windows are editor buffers. Avoid looking up a missing buffer
+  -- variable for each of them on every global toggle.
+  if api.nvim_get_option_value("buftype", { buf = buf }) ~= "terminal" then return false end
   local term = terms.get(vim.b[buf].toggle_number)
   return term ~= nil and term.bufnr == buf
 end

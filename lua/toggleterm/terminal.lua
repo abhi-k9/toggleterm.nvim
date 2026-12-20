@@ -401,9 +401,12 @@ function Terminal:__set_win_options()
   if config.hide_numbers then
     -- Preserve window-local preferences for a later setup({hide_numbers=false}).
     if not self._numbers or self._numbers.window ~= self.window then
-      local opts = vim.wo[self.window]
-      self._numbers =
-        { window = self.window, number = opts.number, relativenumber = opts.relativenumber }
+      local opts = { win = self.window }
+      self._numbers = {
+        window = self.window,
+        number = api.nvim_get_option_value("number", opts),
+        relativenumber = api.nvim_get_option_value("relativenumber", opts),
+      }
     end
     utils.wo_setlocal(self.window, "number", false)
     utils.wo_setlocal(self.window, "relativenumber", false)

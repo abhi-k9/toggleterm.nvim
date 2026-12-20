@@ -235,7 +235,7 @@ local function measure_cycle(layout, hidden, code, policy, action)
   if persistent then
     -- Reuse the same job without yielding between commands. A local mapping
     -- belongs to the terminal buffer and must survive every window change.
-    vim.keymap.set("t", "<F8>", "audit-map", { buffer = buf })
+    vim.keymap.set("t", "<F8>", "audit-map", { buf = buf })
     for _ = 1, 5 do
       vim.cmd("37ToggleTerm")
       visible(t, false)

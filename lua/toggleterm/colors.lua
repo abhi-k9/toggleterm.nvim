@@ -1,13 +1,8 @@
 -- Translate colorscheme values and user highlight options into Neovim highlight groups.
 
 local api = vim.api
------------------------------------------------------------
--- Export
------------------------------------------------------------
 local M = {}
------------------------------------------------------------
--- Helpers
------------------------------------------------------------
+
 ---Convert a hex color to an rgb color
 ---@param color string
 ---@return number
@@ -17,32 +12,23 @@ local function to_rgb(color)
   return tonumber(color:sub(2, 3), 16), tonumber(color:sub(4, 5), 16), tonumber(color:sub(6), 16)
 end
 
--- SOURCE: https://stackoverflow.com/questions/5560248/programmatically-lighten-or-darken-a-hex-color-or-rgb-and-blend-colors
--- @see: https://stackoverflow.com/questions/37796287/convert-decimal-to-hex-in-lua-4
----Scale RGB channels by a percentage for the terminal background.
---- @param color string hex color
---- @param percent number
---- @return string
+---Scale and clamp each RGB channel, including for factors below -100%.
+---@param color string
+---@param percent number
+---@return string
 function M.shade_color(color, percent)
   local r, g, b = to_rgb(color)
-  -- If any of the colors are missing return "NONE" i.e. no highlight
   if not r or not g or not b then return "NONE" end
-  r = math.floor(tonumber(r * (100 + percent) / 100) or 0)
-  g = math.floor(tonumber(g * (100 + percent) / 100) or 0)
-  b = math.floor(tonumber(b * (100 + percent) / 100) or 0)
-  r, g, b = r < 255 and r or 255, g < 255 and g or 255, b < 255 and b or 255
-
-  return "#" .. string.format("%02x%02x%02x", r, g, b)
+  local function scale(channel)
+    return math.max(0, math.min(255, math.floor(channel * (100 + percent) / 100)))
+  end
+  return string.format("#%02x%02x%02x", scale(r), scale(g), scale(b))
 end
 
 ---Classify the background so config.lua can choose the direction of shading.
---- Ref:
---- 1. https://stackoverflow.com/a/1855903/837964
---- 2. https://stackoverflow.com/a/596243
 function M.color_is_bright(hex)
   if not hex then return false end
   local r, g, b = to_rgb(hex)
-  -- If any of the colors are missing return false
   if not r or not g or not b then return false end
   -- Counting the perceptive luminance - human eye favors green color
   local luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255
@@ -60,17 +46,6 @@ function M.get_hex(name, attr)
   return color and string.format("#%06x", color) or "NONE"
 end
 
---- Check if background is bright
---- @return boolean
-function M.is_bright_background()
-  local bg_color = M.get_hex("Normal", "bg")
-  return M.color_is_bright(bg_color)
-end
-
------------------------------------------------------------
--- Darken Terminal
------------------------------------------------------------
-
 -- nvim_set_hl takes individual style flags. GUI flags live on the highlight
 -- itself, while cterm styles occupy a nested table.
 local function convert_attributes(result, key, value)
@@ -79,12 +54,8 @@ local function convert_attributes(result, key, value)
     result.cterm = {}
     target = result.cterm
   end
-  if value:find(",") then
-    for _, v in vim.split(value, ",") do
-      target[v] = true
-    end
-  else
-    target[value] = true
+  for flag in value:gmatch("[^,%s]+") do
+    target[flag] = true
   end
 end
 

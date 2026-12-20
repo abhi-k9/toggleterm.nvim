@@ -8,6 +8,7 @@ local config = require("toggleterm.config")
 local utils = require("toggleterm.utils")
 local constants = require("toggleterm.constants")
 local registry = require("toggleterm.registry")
+local directory = require("toggleterm.directory")
 local job = require("toggleterm.job")
 
 local api = vim.api
@@ -242,8 +243,12 @@ function Terminal:restart()
   if registry.get(self.id, true) ~= self then
     error("ToggleTerm: this terminal has been removed", 0)
   end
-  job.resolve_dir(self.dir, true)
+  local original = self.bufnr
+  directory.resolve(self.dir, true)
   local command, shell = job.prepare(self)
+  if self.bufnr ~= original or registry.get(self.id, true) ~= self then
+    error("ToggleTerm: terminal changed while resolving the restart command", 0)
+  end
   local visible = self:is_open()
   local old = {
     bufnr = self.bufnr,
@@ -276,7 +281,7 @@ function Terminal:restart()
   end
   if api.nvim_buf_is_valid(old.bufnr) then api.nvim_buf_delete(old.bufnr, { force = true }) end
   if self.on_create then self:on_create() end
-  if visible and self:is_open() then
+  if visible and self.bufnr == buf and self:is_open() then
     self:__set_win_options()
     ui.set_winbar(self)
     ui.hl_term(self)
@@ -323,7 +328,6 @@ function Terminal:send(cmd, go_back, origin)
   end
 end
 
---check for os type and perform os specific clear command
 function Terminal:clear()
   local clear = is_windows and "cls" or "clear"
   self:send(clear)
@@ -332,7 +336,7 @@ end
 ---Update the directory of an already opened terminal
 ---@param dir string
 function Terminal:change_dir(dir, go_back)
-  dir = job.resolve_dir(dir, dir == self._resolved_dir)
+  dir = directory.resolve(dir, dir == self._resolved_dir)
   if self.dir == dir then return end
   self:send(job.change_dir(dir, self._shell), go_back)
   self.dir, self._resolved_dir = dir, dir
@@ -411,47 +415,63 @@ function Terminal:__set_win_options()
 end
 
 function Terminal:__set_options()
+  local win, buf = self.window, self.bufnr
   self:__set_ft_options()
+  -- FileType and BufEnter hooks may have installed an editor buffer.
+  if self.window ~= win or self.bufnr ~= buf or not registry.shows_buffer(win, buf) then
+    error("ToggleTerm: terminal window changed during attachment", 0)
+  end
   self:__set_win_options()
   vim.b[self.bufnr].toggle_number = self.id
 end
 
 -- Only clean up resources allocated for this attempt. In particular, never
 -- wipe an existing job when reattaching it to a window fails.
-local function start(term, show, size, previous, keep_dir, empty_layout)
-  local origin = api.nvim_get_current_win()
+-- A layout requests a window. Without one, spawning an existing job is a no-op.
+local function start(term, layout)
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
+  if layout then
+    term.window = nil
+    if layout.direction then term.direction = layout.direction end
+  elseif not fresh then
+    return term.job_id
+  end
+  local origin = api.nvim_get_current_win()
   local cwd = config.autochdir and not fresh and utils.cwd() or nil
   local command, shell
   if fresh then
-    term.dir = job.resolve_dir(term.dir, term.dir == term._resolved_dir)
+    term.dir = directory.resolve(term.dir, term.dir == term._resolved_dir)
     term._resolved_dir = term.dir
+    local original = term.bufnr
     command, shell = job.prepare(term)
+    if term.bufnr ~= original then error("ToggleTerm: terminal changed during startup", 0) end
     term.bufnr = ui.create_buf()
   end
+  local buf = term.bufnr
   local owner = ui.scope_tabpage() or api.nvim_get_current_tabpage()
-  if show or not term.tabpage or not api.nvim_tabpage_is_valid(term.tabpage) then
+  if layout or not term.tabpage or not api.nvim_tabpage_is_valid(term.tabpage) then
     term.tabpage = owner
   end
   local ok, err = pcall(function()
-    if show then
+    if layout then
       term._origin = origin
       ui.set_origin_window()
       if term:is_split() then
         -- Fresh launches can run a user command resolver or BufNew hook
         -- that changes the layout after an earlier search.
-        ui.open_split(size, term, previous, empty_layout and not fresh)
+        ui.open_split(layout.size, term, layout.previous, layout.empty_layout and not fresh)
       elseif term:is_tab() then
         ui.open_tab(term)
       else
         ui.open_float(term)
       end
     end
+    if term.bufnr ~= buf then error("ToggleTerm: terminal changed during startup", 0) end
     if fresh then
       job.start(term, command, shell)
       attach_buffer(term)
     elseif
-      not keep_dir
+      not layout.keep_dir
       and config.autochdir
       and term.dir ~= cwd
       and term.exit_code == nil
@@ -461,10 +481,10 @@ local function start(term, show, size, previous, keep_dir, empty_layout)
     end
   end)
   if not ok then
-    if show and term.window ~= origin and registry.shows_buffer(term.window, term.bufnr) then
+    if layout and term.window ~= origin and registry.shows_buffer(term.window, buf) then
       api.nvim_win_close(term.window, true)
     end
-    if fresh then
+    if fresh and term.bufnr == buf then
       registry.remove(term)
       ui.delete_buf(term)
       term.bufnr, term.job_id = nil, nil
@@ -472,19 +492,36 @@ local function start(term, show, size, previous, keep_dir, empty_layout)
     if api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end
     error(err, 0)
   end
+  -- Return the original channel to callers that intend to write. A hook
+  -- can shut down the job and spawn another on the very same Lua object.
+  local channel = term.job_id
   if fresh and term.on_create then term:on_create() end
-  if not show or not term:is_open() then return end
+  if not layout or term.bufnr ~= buf or not term:is_open() then return channel end
   ui.hl_term(term)
   ui.set_winbar(term)
   if not term.hidden then ui.set_last_focus(term.id) end
   if fresh and config.start_in_insert and term:is_focused() then term:set_mode(mode.INSERT) end
   if term.on_open then term:on_open() end
+  return channel
 end
 
 ---Start a job without displaying it. Repeated calls leave a live job alone.
-function Terminal:spawn()
-  if self.bufnr and api.nvim_buf_is_valid(self.bufnr) then return end
-  start(self, false)
+function Terminal:spawn() start(self) end
+
+-- TermExec must not focus an already visible window before deciding whether
+-- to return to the caller. Keep the channel guard internal to this path.
+---@param term Terminal
+---@param opts ExecOptions
+function M.prepare_input(term, opts)
+  local layout
+  if opts.open ~= false then
+    if term:is_open() then return end
+    layout = { size = opts.size, direction = opts.direction }
+  end
+  local channel = start(term, layout)
+  if channel ~= term.job_id then
+    error("ToggleTerm: terminal changed before input could be sent", 0)
+  end
 end
 
 ---Open a terminal window or focus its existing window.
@@ -498,9 +535,13 @@ function Terminal:open(size, direction, previous, keep_dir, empty_layout)
     config.validate({ size = size, direction = direction })
   end
   if self:is_open() then return self:focus() end
-  self.window = nil
-  if direction then self.direction = direction end
-  start(self, true, size, previous, keep_dir, empty_layout)
+  start(self, {
+    size = size,
+    direction = direction,
+    previous = previous,
+    keep_dir = keep_dir,
+    empty_layout = empty_layout,
+  })
 end
 
 ---Open if closed and close if opened
@@ -515,9 +556,7 @@ function Terminal:toggle(size, direction)
   return self
 end
 
---- get the toggle term number from
---- the name e.g. term://~/.dotfiles//3371887:/usr/bin/zsh;#toggleterm#1
---- the number in this case is 1
+---Read a marked session buffer name and look up the terminal if registered.
 --- @param name string?
 --- @return number?
 --- @return Terminal?
@@ -545,7 +584,7 @@ function M.get_or_create_term(num, dir, direction, name)
   if term then
     -- A supplied directory must be valid even when reusing a shell.
     -- Only change_dir may redirect it. Fresh jobs resolve once in start().
-    if dir ~= nil then job.resolve_dir(dir, dir == term._resolved_dir) end
+    if dir ~= nil then directory.resolve(dir, dir == term._resolved_dir) end
     return term, false
   end
   return Terminal:new({ id = num, dir = dir, direction = direction, display_name = name }), true

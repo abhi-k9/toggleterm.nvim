@@ -1,5 +1,4 @@
--- Exercise real PTYs, buffers and windows. Only the channel boundary is
--- substituted in the batching test so it can count writes without shell echo.
+-- Use real PTYs and windows. Stub only the specific boundary under test.
 local api, fn = vim.api, vim.fn
 local toggle = require("toggleterm")
 local terms = require("toggleterm.terminal")
@@ -21,6 +20,111 @@ describe("Terminal reliability", function()
     vim.cmd("enew!")
     vim.cmd.cd(fn.fnameescape(cwd))
     fn.delete(temp, "rf")
+  end)
+
+  it("applies multiple GUI and cterm attributes and clamps shading", function()
+    local colors = require("toggleterm.colors")
+    colors.set_hl("ToggleTermTest", { gui = "bold, italic", cterm = "underline,bold" })
+    local hl = api.nvim_get_hl(0, { name = "ToggleTermTest" })
+    assert.is_true(hl.bold and hl.italic and hl.cterm.underline and hl.cterm.bold)
+    assert.equals("#000000", colors.shade_color("#abcdef", -250))
+    assert.equals("#ffffff", colors.shade_color("#aabbcc", 150))
+    assert.equals("NONE", colors.shade_color("NONE", 50))
+  end)
+
+  it("quotes a shell executable path with metacharacters but no spaces", function()
+    local path = temp .. "/shell;literal"
+    assert(vim.uv.fs_symlink("/bin/sh", path))
+    toggle.setup({ shell = path })
+    local term = Terminal:new({ close_on_exit = false })
+    term:spawn()
+    term:write("exit 7")
+    assert.is_true(vim.wait(3000, function() return term.exit_code ~= nil end))
+    assert.equals(7, term.exit_code)
+  end)
+
+  it("resolves relative argv executables from the child directory without mutating argv", function()
+    local path = temp .. "/run script"
+    fn.writefile({ "#!/bin/sh", "exit 23" }, path)
+    fn.setfperm(path, "rwx------")
+    local argv = { "./run script" }
+    local term = Terminal:new({ dir = temp, cmd = argv, close_on_exit = false })
+    term:spawn()
+    assert.is_true(vim.wait(3000, function() return term.exit_code ~= nil end))
+    assert.equals(23, term.exit_code)
+    assert.equals("./run script", argv[1])
+  end)
+
+  it("leaves a draft created by TabNewEntered intact", function()
+    local draft
+    api.nvim_create_autocmd("TabNewEntered", {
+      once = true,
+      callback = function()
+        draft = api.nvim_get_current_buf()
+        api.nvim_buf_set_lines(draft, 0, -1, false, { "draft" })
+      end,
+    })
+    local t = Terminal:new({ direction = "tab" })
+    assert.has_error(function() t:open() end)
+    assert.is_nil(terms.get(t.id))
+    assert.is_true(vim.bo[draft].modified)
+    assert.are_not.equal("wipe", vim.bo[draft].bufhidden)
+    assert.same({ "draft" }, api.nvim_buf_get_lines(draft, 0, -1, false))
+    api.nvim_buf_delete(draft, { force = true })
+  end)
+
+  it("does not apply window options to a buffer installed by FileType", function()
+    local draft = api.nvim_create_buf(true, false)
+    local win
+    api.nvim_create_autocmd("FileType", {
+      once = true,
+      pattern = "toggleterm",
+      callback = function()
+        win = api.nvim_get_current_win()
+        api.nvim_win_set_buf(win, draft)
+        vim.wo[win].number = true
+      end,
+    })
+    local term = Terminal:new()
+    assert.has_error(function() term:open() end)
+    assert.equals(draft, api.nvim_win_get_buf(win))
+    assert.is_true(vim.wo[win].number)
+    assert.is_nil(terms.get(term.id))
+    api.nvim_buf_delete(draft, { force = true })
+  end)
+
+  it("leaves a repurposed float untouched when a size provider changes its buffer", function()
+    local editor = api.nvim_get_current_win()
+    local t = Terminal:new({ direction = "float" }):toggle()
+    local win, buf = t.window, t.bufnr
+    local draft = api.nvim_create_buf(true, false)
+    local width = api.nvim_win_get_width(win)
+    t.float_opts.width = function()
+      api.nvim_win_set_buf(win, draft)
+      return 5
+    end
+    -- A resize event can run while a different window is current.
+    api.nvim_win_call(editor, function() require("toggleterm.ui").update_float(t) end)
+    assert.equals(draft, api.nvim_win_get_buf(win))
+    assert.equals(width, api.nvim_win_get_width(win))
+    assert.is_true(api.nvim_buf_is_valid(buf))
+    api.nvim_win_close(win, true)
+    api.nvim_buf_delete(draft, { force = true })
+  end)
+
+  it("still cleans up an exited job when its close hook fails", function()
+    local utils = require("toggleterm.utils")
+    local notify, warning = utils.notify
+    utils.notify = function(message) warning = message end
+    local ok, err = pcall(function()
+      local t = Terminal:new({ on_close = function() error("broken close hook") end }):toggle()
+      t:write("exit")
+      assert.is_true(vim.wait(3000, function() return not api.nvim_buf_is_valid(t.bufnr) end))
+      assert.is_nil(terms.get(t.id))
+      assert.is_truthy(warning:find("broken close hook", 1, true))
+    end)
+    utils.notify = notify
+    assert(ok, err)
   end)
 
   it("rejects missing directories before starting or writing to any job", function()
@@ -232,7 +336,19 @@ describe("Terminal reliability", function()
   end)
 
   it("checks invalid configuration and Ex arguments before side effects", function()
+    toggle.setup({ open_mapping = "<F6>" })
+    local mapping = fn.maparg("<F6>", "n")
+    assert.are_not.equal("", mapping)
     for _, opts in ipairs({
+      { winbar = { name_formatter = true } },
+      { open_mapping = { "<F7>", "" } },
+      { shell = " " },
+      { on_create = "hook" },
+      { highlights = { Normal = { gui = true } } },
+      { env = "PATH" },
+      { shade_filetypes = "none" },
+      { shade_terminals = 1 },
+      { float_opts = { winblend = 101 } },
       { scope = "window" },
       { direction = "down" },
       { size = 0 },
@@ -240,6 +356,12 @@ describe("Terminal reliability", function()
       { close_on_exit = "false" },
     }) do
       assert.has_error(function() toggle.setup(opts) end)
+      assert.equals(mapping, fn.maparg("<F6>", "n"))
+      assert.equals("<F6>", require("toggleterm.config").open_mapping)
+    end
+    for _, arg in ipairs({ "cmd=ls", "go_back=0", "open=1" }) do
+      assert.has_error(function() vim.cmd("TermNew " .. arg) end)
+      assert.has_error(function() vim.cmd("ToggleTerm " .. arg) end)
     end
     for _, arg in ipairs({ "open=false", "go_back=2", "size=abc", "direction=bad" }) do
       assert.has_error(function() vim.cmd("TermExec cmd=ls " .. arg) end)

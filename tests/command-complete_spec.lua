@@ -63,15 +63,33 @@ describe("command-complete", function()
     assert(ok, err)
   end)
 
+  it("ignores option-like words in quoted commands during completion", function()
+    local input = [[3TermExec cmd="echo dir=foo name=test" open=0 ]]
+    assert.same(
+      { "dir=", "direction=", "go_back=", "name=", "size=" },
+      command_complete.term_exec_complete("", input, #input)
+    )
+  end)
+
+  it("round trips a directory containing spaces and quotes", function()
+    local path = vim.fn.tempname() .. [[ test "folder"]]
+    vim.fn.mkdir(path, "p")
+    local lead = "dir=" .. path:match("^%S+")
+    local options = command_complete.toggle_term_complete(lead, "TermNew " .. lead, 0)
+    vim.fn.delete(path, "d")
+    assert.equals(1, #options)
+    assert.equals(path, command_complete.parse(options[1]).dir)
+  end)
+
   describe("cmd=", function()
     it("should return all the commands in $PATH", function()
-      local results = command_complete.term_exec_complete("cmd=", "ToggleExec cmd=", 16)
+      local results = command_complete.term_exec_complete("cmd=", "TermExec cmd=", 16)
 
       assert.is_not_equal(0, #results)
     end)
 
     it("should return matching commands in $PATH", function()
-      local results = command_complete.term_exec_complete("cmd=m", "ToggleExec cmd=m", 16)
+      local results = command_complete.term_exec_complete("cmd=m", "TermExec cmd=m", 16)
 
       assert.is_not_equal(0, #results)
       assert.is_true(vim.tbl_contains(results, "cmd=mv"))
@@ -81,20 +99,20 @@ describe("command-complete", function()
 
   describe("dir=", function()
     it("should return all directories in the cwd", function()
-      local results = command_complete.term_exec_complete("dir=", "ToggleExec dir=", 16)
+      local results = command_complete.term_exec_complete("dir=", "TermExec dir=", 16)
 
       assert.is_not_equal(0, #results)
     end)
 
     it("should return matching subdirectories", function()
       local results =
-        command_complete.term_exec_complete("dir=.github/wor", "ToggleExec dir=.github/wor", 27)
+        command_complete.term_exec_complete("dir=.github/wor", "TermExec dir=.github/wor", 27)
 
       assert.is_equal("dir=.github/workflows", table.concat(results, ", "))
     end)
 
     it("should handle empty dir values", function()
-      local results = command_complete.term_exec_complete("dir", "ToggleExec dir", 15)
+      local results = command_complete.term_exec_complete("dir", "TermExec dir", 15)
 
       assert.is_not_equal(0, #results)
     end)

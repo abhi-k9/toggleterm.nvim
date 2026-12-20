@@ -1,7 +1,7 @@
 -- Provider-independent selection. Every deferred action targets the exact
 -- process shown in the menu, even if a callback reuses its terminal ID.
 local registry = require("toggleterm.registry")
-local job = require("toggleterm.job")
+local directory = require("toggleterm.directory")
 local utils = require("toggleterm.utils")
 local ui = require("toggleterm.ui")
 local M = {}
@@ -33,7 +33,7 @@ end
 local function entries(opts)
   local items = registry.get_all(opts.include_hidden, registry.scope_tabpage())
   if not opts.project then return items end
-  local root = path_key(job.resolve_dir(opts.project))
+  local root = path_key(directory.resolve(opts.project))
   local prefix = root:gsub("/$", "") .. "/"
   local selected = {}
   for _, term in ipairs(items) do

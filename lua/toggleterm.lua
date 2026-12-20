@@ -11,13 +11,11 @@ local constants = require("toggleterm.constants")
 local config = require("toggleterm.config")
 local registry = require("toggleterm.registry")
 local ui = require("toggleterm.ui")
+local directory = require("toggleterm.directory")
 local job = require("toggleterm.job")
 local terms = require("toggleterm.terminal")
 
 local AUGROUP = "ToggleTermCommands"
------------------------------------------------------------
--- Export
------------------------------------------------------------
 local M = {}
 
 --- only shade explicitly specified filetypes
@@ -47,7 +45,7 @@ end
 local function smart_toggle(size, dir, direction, name)
   local has_open, windows = ui.find_open_windows()
   -- A group toggle can bypass get_or_create_term entirely.
-  if dir and (has_open or #ui.get_terminal_view().terminals > 0) then job.resolve_dir(dir) end
+  if dir and (has_open or #ui.get_terminal_view().terminals > 0) then directory.resolve(dir) end
   if not has_open then
     if not ui.open_terminal_view(size, direction, true) then
       local term_id = terms.get_toggled_id()
@@ -178,14 +176,10 @@ function M.exec(cmd, num, size, dir, direction, name, go_back, open)
   if term.exit_code ~= nil then job.assert_running(term) end
   -- Reuse keeps the shell's directory. Check its last known location
   -- before opening a window or sending input, even with a new valid dir.
-  if not created and term.dir ~= opts.dir then job.resolve_dir(term.dir, true) end
-  if opts.open == false then
-    term:spawn()
-    term:write(cmd)
-    return
-  end
+  if not created and term.dir ~= opts.dir then directory.resolve(term.dir, true) end
   local origin = api.nvim_get_current_win()
-  if not term:is_open() then term:open(opts.size, opts.direction) end
+  terms.prepare_input(term, opts)
+  if opts.open == false then return term:write(cmd) end
   -- Leaving a float closes it. For splits, wincmd p might select a sibling
   -- terminal visited internally while constructing the layout.
   term:send(cmd, opts.go_back ~= false and not term:is_float(), origin)
@@ -218,17 +212,14 @@ end
 function M.new_command(args) M.toggle_command(args, terms.next_id()) end
 
 function M.toggle_command(args, count)
-  local opts = require("toggleterm.commandline").parse(args)
+  local opts = require("toggleterm.commandline").parse(args, true)
   M.toggle(count, opts.size, opts.dir, opts.direction, opts.name)
 end
 
 -- The winbar format in ui.winbar refers to this callback by its global Lua name.
 function _G.___toggleterm_winbar_click(id)
-  if id then
-    local term = terms.get_or_create_term(id)
-    if not term then return end
-    term:toggle()
-  end
+  local term = terms.get(id)
+  if term then term:toggle() end
 end
 
 --- Creates new terminal at the first available id
@@ -257,18 +248,19 @@ end
 ---Close all listed terminals in scope if any is visible, otherwise open them all.
 function M.toggle_all()
   local terminals = terms.get_all(false, ui.scope_tabpage())
-  local any_open = false
+  local listed = {}
   for _, term in ipairs(terminals) do
-    if term:is_open() then
-      any_open = true
-      break
-    end
+    listed[term.bufnr] = term
+  end
+  local _, windows = ui.find_open_windows(function(buf) return listed[buf] end, true)
+  if #windows > 0 then
+    ui.close_windows(windows)
+    return
   end
   local previous
   for _, term in ipairs(terminals) do
-    if any_open then
-      term:close()
-    else
+    -- An earlier open hook may have removed or replaced a later job.
+    if listed[term.bufnr] == term and terms.get(term.id) == term then
       term:open(nil, nil, previous)
       previous = term
     end

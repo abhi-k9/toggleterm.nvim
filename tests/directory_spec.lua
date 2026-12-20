@@ -131,7 +131,7 @@ describe("Terminal directory resolution", function()
       read_result("alternate", "sibling")
       assert.equals(
         uv.fs_realpath(fn.expand("~")),
-        uv.fs_realpath(require("toggleterm.job").resolve_dir("~"))
+        uv.fs_realpath(require("toggleterm.directory").resolve("~"))
       )
     end
   )

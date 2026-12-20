@@ -36,10 +36,10 @@ function M.map_toggle(mode, keys, rhs, buf)
   local desc = "ToggleTerm: toggle terminal"
   local maps = buf and api.nvim_buf_get_keymap(buf, mode) or api.nvim_get_keymap(mode)
   for _, map in ipairs(maps) do
-    if map.desc == desc and map.rhs == rhs then vim.keymap.del(mode, map.lhs, { buffer = buf }) end
+    if map.desc == desc and map.rhs == rhs then vim.keymap.del(mode, map.lhs, { buf = buf }) end
   end
   for _, key in ipairs(type(keys) == "table" and keys or { keys }) do
-    if key then vim.keymap.set(mode, key, rhs, { buffer = buf, desc = desc, silent = true }) end
+    if key then vim.keymap.set(mode, key, rhs, { buf = buf, desc = desc, silent = true }) end
   end
 end
 

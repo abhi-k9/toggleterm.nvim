@@ -22,8 +22,8 @@ local function owner_tab(tab)
   return tab
 end
 
-function M.scope_tabpage()
-  if config.scope == "tab" then return owner_tab(api.nvim_get_current_tabpage()) end
+function M.scope_tabpage(tab)
+  if config.scope == "tab" then return owner_tab(tab or api.nvim_get_current_tabpage()) end
   return nil
 end
 
@@ -193,16 +193,20 @@ function M.find(predicate)
   end
 end
 
----@param include_hidden? boolean
----@param tab? number owning tabpage handle, or nil for all tabs
----@return Terminal[]
-function M.get_all(include_hidden, tab)
+local function ordered_terms()
   if not ordered then
     ordered = vim.tbl_values(terminals)
     table.sort(ordered, function(a, b) return a.id < b.id end)
   end
+  return ordered
+end
+
+---@param include_hidden? boolean
+---@param tab? number owning tabpage handle, or nil for all tabs
+---@return Terminal[]
+function M.get_all(include_hidden, tab)
   local result = {}
-  for _, term in ipairs(ordered) do
+  for _, term in ipairs(ordered_terms()) do
     if (include_hidden or not term.hidden) and (not tab or in_scope(term, tab)) then
       result[#result + 1] = term
     end
@@ -217,22 +221,18 @@ end
 ---@return integer?
 function M.get_toggled_id(position, running_only)
   local tab = M.scope_tabpage()
-  if position and position ~= 1 then
-    local term = M.get_all(false, tab)[position]
-    return term and term.id
-  end
-  local first
-  for id, term in pairs(terminals) do
-    if
-      not term.hidden
-      and in_scope(term, tab)
-      and (not running_only or term.exit_code == nil)
-      and (not first or id < first)
-    then
-      first = id
+  local remaining, selected = position or 1, nil
+  for _, term in ipairs(ordered_terms()) do
+    if not term.hidden and in_scope(term, tab) and (not running_only or term.exit_code == nil) then
+      remaining = remaining - 1
+      if remaining == 0 then
+        if not tab then return term.id end
+        -- Finish the first scoped lookup so all closed-tab jobs are adopted together.
+        selected = term.id
+      end
     end
   end
-  return first
+  return selected
 end
 
 return M

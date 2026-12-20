@@ -25,7 +25,8 @@ M.term_has_open_win = terms.owns_window
 --- @class TerminalWindow
 --- @field term_id number ID for the terminal in the window
 --- @field window number window handle
---
+--- @field buffer number buffer shown when the view was captured
+
 --- Save the size of a split window before it is hidden
 --- @param direction string
 --- @param window number
@@ -37,22 +38,7 @@ function M.save_window_size(direction, window)
   end
 end
 
---- Explicitly set the persistent size of a direction
---- @param direction string
---- @param size number
-function M.save_direction_size(direction, size) persistent[direction] = size end
-
---- @param direction string
---- @return boolean
-function M.has_saved_size(direction) return persistent[direction] ~= nil end
-
---- Get the size of the split. Order of priority is as follows:
---- 1. The size argument is a valid number > 0
---- 2. There is persistent width/height information from prev open state
---- 3. Default/base case config size
----
---- If `config.persist_size = false` then option `2` in the
---- list is skipped.
+---Explicit size wins over the saved dimension and the configured default.
 --- @param size number?
 --- @param direction string?
 function M.get_size(size, direction)
@@ -119,12 +105,8 @@ function M.hl_term(term)
     return
   end
 
-  -- If the terminal is a floating window we only want to set the background and border
-  -- not the statusline etc. which are not applicable to floating windows
   local hl_names = vim.tbl_filter(
-    function(name)
-      return not is_float or (is_float and vim.tbl_contains({ "FloatBorder", "NormalFloat" }, name))
-    end,
+    function(name) return not is_float or name == "FloatBorder" or name == "NormalFloat" end,
     vim.tbl_keys(hls)
   )
 
@@ -177,20 +159,21 @@ end
 ---Collect matching windows for a layout operation. Tab scope searches the
 ---current physical tab, even when its history belongs to a launching tab.
 --- @param comparator function?
+--- @param include_owned? boolean include dedicated terminal tabs for ToggleAll
 --- @return boolean, TerminalWindow[]
-function M.find_open_windows(comparator)
+function M.find_open_windows(comparator, include_owned)
   comparator = comparator or default_compare
-  local term_wins, is_open = {}, false
-  -- Neovim already flattens windows in tab order for a global search.
-  local windows = config.scope == "tab" and api.nvim_tabpage_list_wins(0) or api.nvim_list_wins()
+  local term_wins = {}
+  local tab = include_owned and M.scope_tabpage()
+  local windows = config.scope == "tab" and not include_owned and api.nvim_tabpage_list_wins(0)
+    or api.nvim_list_wins()
   for _, win in ipairs(windows) do
     local buf = api.nvim_win_get_buf(win)
-    if comparator(buf) then
-      is_open = true
-      table.insert(term_wins, { window = win, term_id = vim.b[buf].toggle_number })
+    if comparator(buf) and (not tab or M.scope_tabpage(api.nvim_win_get_tabpage(win)) == tab) then
+      table.insert(term_wins, { window = win, buffer = buf, term_id = vim.b[buf].toggle_number })
     end
   end
-  return is_open, term_wins
+  return #term_wins > 0, term_wins
 end
 
 local split_commands = {
@@ -234,10 +217,9 @@ function M._resolve_size(size, term)
   elseif term and type(size) == "function" then
     local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
     local resolved = size(term)
-    -- A size provider can run arbitrary editor commands. Never apply its
-    -- result to another window or a buffer installed by the callback.
+    -- A size provider can switch windows or install another buffer.
     if api.nvim_get_current_win() ~= win or not terms.shows_buffer(win, buf) then
-      error("ToggleTerm: the window changed while resolving the split size", 0)
+      error("ToggleTerm: the window changed while resolving the size", 0)
     end
     return resolved
   end
@@ -346,7 +328,17 @@ end
 function M.open_tab(term)
   -- Capture the owner before tabnew makes the new tab current.
   local owner = M.scope_tabpage()
+  local tabs = api.nvim_list_tabpages()
   vim.cmd("tabnew")
+  -- Autocommands may redirect us to a different tab or start a draft.
+  if
+    vim.tbl_contains(tabs, api.nvim_get_current_tabpage())
+    or vim.bo.modified
+    or vim.bo.buftype ~= ""
+    or api.nvim_buf_get_name(0) ~= ""
+  then
+    error("ToggleTerm: the new tab was repurposed before attachment", 0)
+  end
   term.window = api.nvim_get_current_win()
   if owner then vim.t.toggleterm_owner = owner end
   -- Wipe the temporary buffer when the terminal takes over its window.
@@ -385,6 +377,9 @@ end
 function M.open_float(term)
   local opts = term.float_opts or {}
   local win = api.nvim_open_win(term.bufnr, true, M._get_float_config(term, true))
+  if not terms.shows_buffer(win, term.bufnr) then
+    error("ToggleTerm: the new float was repurposed before attachment", 0)
+  end
   term._grid = { vim.o.columns, vim.o.lines, vim.o.cmdheight }
   term.window = win
   -- Horizontal scrolling in the editor must not shift the terminal viewport.
@@ -410,9 +405,13 @@ function M.update_float(term, resize)
   then
     return
   end
+  local win, buf = term.window, term.bufnr
+  if not win then return end
+  local opts = M._get_float_config(term, false)
+  if term.window ~= win or term.bufnr ~= buf or not terms.shows_buffer(win, buf) then return end
+  api.nvim_win_set_config(win, opts)
+  utils.wo_setlocal(win, "winblend", term.float_opts.winblend)
   term._grid = { vim.o.columns, vim.o.lines, vim.o.cmdheight }
-  utils.wo_setlocal(term.window, "winblend", term.float_opts.winblend)
-  vim.api.nvim_win_set_config(term.window, M._get_float_config(term, false))
 end
 
 ---Close given terminal's ui
@@ -438,7 +437,7 @@ end
 function M.resize_split(term, size)
   size = M._resolve_size(M.get_size(size, term.direction), term)
   size = config.validate_size("size", size)
-  if config.persist_size then M.save_direction_size(term.direction, size) end
+  if config.persist_size then persistent[term.direction] = size end
   local current = term.direction == "vertical" and api.nvim_win_get_width(0)
     or api.nvim_win_get_height(0)
   if size == current then return end
@@ -449,17 +448,15 @@ end
 ---@param window number
 function M.is_float(window) return fn.win_gettype(window) == "popup" end
 
----Close and save terminals that are currently in view.
 ---@param windows TerminalWindow[]
-function M.close_and_save_terminal_view(windows)
-  local snapshot = terms.registration_serial()
+---@return number[] closed terminal IDs in display order
+function M.close_windows(windows)
   local terminals, seen = {}, {}
-  local focused_term_id = terms.get_focused_id() or M.get_last_focus()
   -- A manual :split can show one buffer twice. Hide both windows, but
   -- record just one ID and run the close hook once for the terminal.
   for _, item in ipairs(windows) do
     local term = terms.get(item.term_id)
-    if term and terms.shows_buffer(item.window, term.bufnr) then
+    if term and item.buffer == term.bufnr and terms.shows_buffer(item.window, item.buffer) then
       terms.adopt_window(term, item.window)
       if not seen[term.id] then
         seen[term.id] = true
@@ -470,7 +467,16 @@ function M.close_and_save_terminal_view(windows)
       end
     end
   end
-  M.save_terminal_view(terminals, focused_term_id, snapshot)
+  return terminals
+end
+
+---Close and save terminals that are currently in view.
+---@param windows TerminalWindow[]
+function M.close_and_save_terminal_view(windows)
+  local snapshot = terms.registration_serial()
+  local focused = terms.get_focused_id() or M.get_last_focus()
+  local terminals = M.close_windows(windows)
+  M.save_terminal_view(terminals, focused, snapshot)
 end
 
 ---Open terminals that were saved in the last terminal view.

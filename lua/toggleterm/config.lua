@@ -114,10 +114,60 @@ function M.validate(opts)
     error("ToggleTerm: close_on_exit must be true, false or 'on_success'", 0)
   end
   if opts.size ~= nil and type(opts.size) ~= "function" then M.validate_size("size", opts.size) end
+  vim.validate("float_opts", opts.float_opts, "table", true)
   if opts.float_opts then
+    local blend = opts.float_opts.winblend
+    if blend ~= nil and (type(blend) ~= "number" or blend % 1 ~= 0 or blend < 0 or blend > 100) then
+      error("ToggleTerm: winblend must be an integer between 0 and 100", 0)
+    end
     for _, key in ipairs({ "height", "width" }) do
       local value = opts.float_opts[key]
       if value ~= nil and type(value) ~= "function" then M.validate_size(key, value) end
+    end
+  end
+end
+
+-- Check the complete setup before touching live mappings or windows.
+local function validate_setup(conf)
+  for key, default in pairs(defaults) do
+    if key ~= "close_on_exit" and type(default) == "boolean" then
+      vim.validate(key, conf[key], "boolean")
+    end
+  end
+  vim.validate("shell", conf.shell, { "string", "function" })
+  if type(conf.shell) == "string" and not conf.shell:find("%S") then
+    error("ToggleTerm: shell must be nonempty", 0)
+  end
+  vim.validate("highlights", conf.highlights, "table")
+  for group, attrs in pairs(conf.highlights) do
+    vim.validate("highlight group", group, "string")
+    vim.validate(group, attrs, "table")
+    vim.validate("gui", attrs.gui, "string", true)
+    vim.validate("cterm", attrs.cterm, "string", true)
+  end
+  vim.validate("env", conf.env, "table", true)
+  for _, key in ipairs({ "on_create", "on_open", "on_close", "on_exit", "on_stdout", "on_stderr" }) do
+    if conf[key] then vim.validate(key, conf[key], "function") end
+  end
+  vim.validate("shading_factor", conf.shading_factor, "number")
+  vim.validate("shading_ratio", conf.shading_ratio, "number")
+  vim.validate("winbar", conf.winbar, "table")
+  vim.validate("winbar.enabled", conf.winbar.enabled, "boolean")
+  vim.validate("winbar.name_formatter", conf.winbar.name_formatter, "function")
+  vim.validate("responsiveness", conf.responsiveness, "table")
+  vim.validate("horizontal_breakpoint", conf.responsiveness.horizontal_breakpoint, "number")
+  vim.validate("shade_filetypes", conf.shade_filetypes, vim.islist, "list of filetypes")
+  for _, ft in ipairs(conf.shade_filetypes) do
+    vim.validate("filetype", ft, "string")
+  end
+  local keys = conf.open_mapping
+  if keys then
+    if type(keys) == "string" then keys = { keys } end
+    vim.validate("open_mapping", keys, vim.islist, "key or list of keys")
+    for _, key in ipairs(keys) do
+      if type(key) ~= "string" or key == "" then
+        error("ToggleTerm: open_mapping must contain nonempty key sequences", 0)
+      end
     end
   end
 end
@@ -126,8 +176,7 @@ end
 ---Apply shading last so the terminal background stays consistent across groups.
 ---@param conf ToggleTermConfig
 ---@return ToggleTermHighlights
-local function get_highlights(conf)
-  local user = raw_highlights
+local function get_highlights(conf, user)
   local defaults = {
     NormalFloat = user.NormalFloat or { link = "Normal" },
     FloatBorder = user.FloatBorder or { link = "Normal" },
@@ -136,19 +185,11 @@ local function get_highlights(conf)
   }
   local overrides = {}
 
-  local comment_fg = colors.get_hex("Comment", "fg")
-  local dir_fg = colors.get_hex("Directory", "fg")
-
-  local winbar_inactive_opts = { guifg = comment_fg }
-  local winbar_active_opts = { guifg = dir_fg, gui = "underline" }
-
+  local terminal_bg
   if conf.shade_terminals then
-    local is_bright = colors.is_bright_background()
-    local degree = is_bright and conf.shading_ratio or 1
-    local amount = conf.shading_factor * degree
     local normal_bg = colors.get_hex("Normal", "bg")
-    local terminal_bg = colors.shade_color(normal_bg, amount)
-
+    local degree = colors.color_is_bright(normal_bg) and conf.shading_ratio or 1
+    terminal_bg = colors.shade_color(normal_bg, conf.shading_factor * degree)
     overrides = {
       Normal = { guibg = terminal_bg },
       SignColumn = { guibg = terminal_bg },
@@ -158,13 +199,18 @@ local function get_highlights(conf)
       WinBar = { guibg = terminal_bg },
       WinBarNC = { guibg = terminal_bg },
     }
-    winbar_inactive_opts.guibg = terminal_bg
-    winbar_active_opts.guibg = terminal_bg
   end
 
   if conf.winbar.enabled then
-    colors.set_hl("WinBarActive", winbar_active_opts)
-    colors.set_hl("WinBarInactive", winbar_inactive_opts)
+    colors.set_hl("WinBarActive", {
+      guifg = colors.get_hex("Directory", "fg"),
+      guibg = terminal_bg,
+      gui = "underline",
+    })
+    colors.set_hl(
+      "WinBarInactive",
+      { guifg = colors.get_hex("Comment", "fg"), guibg = terminal_bg }
+    )
   end
 
   return vim.tbl_deep_extend("force", defaults, user, overrides)
@@ -178,19 +224,20 @@ function M.get(key)
   return config
 end
 
-function M.reset_highlights() config.highlights = get_highlights(config) end
+function M.reset_highlights() config.highlights = get_highlights(config, raw_highlights) end
 
 ---@param user_conf? table
 ---@return ToggleTermConfig
 function M.set(user_conf)
-  user_conf = user_conf or {}
+  if user_conf == nil then user_conf = {} end
   vim.validate("options", user_conf, "table")
   M.validate(user_conf)
   local next_config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), vim.deepcopy(user_conf))
-  next_config.shell = user_conf.shell or vim.o.shell
-  raw_highlights = next_config.highlights
-  config = next_config
-  M.reset_highlights()
+  if user_conf.shell == nil then next_config.shell = vim.o.shell end
+  validate_setup(next_config)
+  local user = next_config.highlights
+  next_config.highlights = get_highlights(next_config, user)
+  raw_highlights, config = user, next_config
   return config
 end
 

@@ -47,6 +47,13 @@ local function executable(path, kind)
   end
 end
 
+-- A string command runs through &shell for the session marker. Quote the
+-- complete executable name, even when metacharacters occur without spaces.
+local function shell_path(path)
+  if path:match("^[%w_./][%w_./+%-]*$") then return path end
+  return fn.shellescape(path)
+end
+
 -- Shell commands remain strings so redirects, quoting and builtins work.
 -- An argv list launches an executable directly, without a shell or marker.
 function M.prepare(term)
@@ -57,10 +64,20 @@ function M.prepare(term)
     for _, arg in ipairs(cmd) do
       vim.validate("argument", arg, "string")
     end
-    executable(cmd[1], "command")
-    if #cmd == 1 and cmd[1] == vim.o.shell then
-      return cmd[1]:find("%s") and fn.shellescape(cmd[1]) or cmd[1], vim.o.shell
+    -- A path such as ./build belongs to the job's cwd. Keep bare names
+    -- on PATH and leave the caller's argv unchanged for a later restart.
+    local program = cmd[1]
+    if
+      program
+      and program:find(windows and "[/\\]" or "/")
+      and not program:match(windows and "^[/\\]" or "^/")
+      and not (windows and program:match("^%a:"))
+    then
+      cmd = vim.list_slice(cmd)
+      cmd[1] = vim.fs.joinpath(term.dir, program)
     end
+    executable(cmd[1], "command")
+    if #cmd == 1 and cmd[1] == vim.o.shell then return shell_path(cmd[1]), vim.o.shell end
     return cmd, vim.o.shell
   end
   if cmd ~= nil then
@@ -87,17 +104,14 @@ function M.prepare(term)
     end
   end
   if fn.executable(shell) == 1 then
-    -- An executable path can itself contain whitespace or shell metacharacters.
     -- Keep a marked command for the default shell. Neovim automatically
     -- deletes plain &shell buffers on a clean exit, even for retained jobs.
-    return shell:find("%s") and fn.shellescape(shell) or shell, shell
+    return shell_path(shell), shell
   end
   local program = shell:match('^"([^"]+)"') or shell:match("^'([^']+)'") or shell:match("^%s*(%S+)")
   executable(program, "shell")
   return shell, shell
 end
-
-M.resolve_dir = require("toggleterm.directory").resolve
 
 function M.change_dir(dir, shell)
   local cmd = "cd " .. fn.shellescape(dir)
@@ -126,7 +140,8 @@ function M.start(term, command, shell)
     -- Hooks can immediately restart the same object.
     if not owns(job) then return end
     if term.close_on_exit == true or (term.close_on_exit == "on_success" and code == 0) then
-      term:close()
+      local ok, err = pcall(term.close, term)
+      if not ok then utils.notify("close on exit failed: " .. tostring(err), "error") end
       if owns(job) and api.nvim_buf_is_valid(buf) then
         api.nvim_buf_delete(buf, { force = true })
       end
@@ -197,21 +212,24 @@ function M.start(term, command, shell)
   api.nvim_buf_call(buf, launch)
 end
 
+local function owns_channel(term)
+  local buf = term.bufnr
+  return term.job_id
+    and buf
+    and api.nvim_buf_is_valid(buf)
+    and vim.bo[buf].channel == term.job_id
+    and vim.b[buf].toggle_number == term.id
+    and registry.get(term.id, true) == term
+end
+
 -- Never infer ownership from a PID, terminal name, filetype or window alone.
 -- Both explicit shutdown and VimLeavePre can run with other PTYs still live.
 local function stop(term)
-  local id, buf = term.job_id, term.bufnr
-  if
-    term.exit_code == nil
-    and id
-    and buf
-    and api.nvim_buf_is_valid(buf)
-    and vim.bo[buf].channel == id
-    and vim.b[buf].toggle_number == term.id
-    and registry.get(term.id, true) == term
-  then
+  if term.exit_code == nil and owns_channel(term) then
+    local id = term.job_id
     term._stopping = true
-    if pcall(fn.jobstop, id) then return id end
+    local ok, stopped = pcall(fn.jobstop, id)
+    if ok and stopped == 1 then return id end
     term._stopping = nil
   end
 end
@@ -268,11 +286,7 @@ function M.assert_running(term)
       0
     )
   end
-  if
-    not term.job_id
-    or registry.get(term.id, true) ~= term
-    or not api.nvim_buf_is_valid(term.bufnr)
-  then
+  if not owns_channel(term) then
     error("ToggleTerm: open or spawn the terminal before sending input", 0)
   end
 end
@@ -294,7 +308,9 @@ function M.write(term, cmd)
     input_jobs[term] = write
     vim.schedule(function() write.current_turn = false end)
   end
-  fn.chansend(term.job_id, cmd .. term.newline_chr)
+  if fn.chansend(id, cmd .. term.newline_chr) == 0 then
+    error("ToggleTerm: terminal channel is closed", 0)
+  end
 end
 
 return M

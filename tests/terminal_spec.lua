@@ -152,35 +152,26 @@ describe("ToggleTerm tests:", function()
     end)
 
     it("should open the last toggled terminal", function()
-      -- GIVEN two opened terminals
       toggleterm.toggle(1)
       toggleterm.toggle(2)
-      -- AND then closed first terminal
       toggleterm.toggle(1)
-      -- AND then close second terminal via smart toggle
       toggleterm.toggle(0)
 
-      -- WHEN a smart toggle is hit
       toggleterm.toggle(0)
 
       local terms = get_all()
-      --- THEN only the second terminal should be opened
       assert.is_true(ui.term_has_open_win(terms[2]))
       assert.is_false(ui.term_has_open_win(terms[1]))
     end)
 
     it("should open the last toggled terminal view", function()
-      -- GIVEN two opened terminals
       toggleterm.toggle(1)
       toggleterm.toggle(2)
       get_all()[1]:focus()
-      -- AND then closed terminal view via smart toggle
       toggleterm.toggle(0)
 
-      -- WHEN a smart toggle is hit
       toggleterm.toggle(0)
 
-      --- THEN both terminals should be opened
       local terms = get_all()
       local term1 = terms[1]
       local term2 = terms[2]
@@ -191,20 +182,15 @@ describe("ToggleTerm tests:", function()
     end)
 
     it("should open the last toggled nth terminal", function()
-      -- GIVEN two opened terminals
       toggleterm.toggle(1)
       toggleterm.toggle(2)
-      -- AND then closed terminal view via smart toggle
       toggleterm.toggle(0)
-      -- AND then open and close 3rd terminal
       toggleterm.toggle(3)
       toggleterm.toggle(3)
 
-      -- WHEN a smart toggle is hit
       toggleterm.toggle(0)
 
       local terms = get_all()
-      --- THEN only 3rd terminal should be opened
       assert.is_true(ui.term_has_open_win(terms[3]))
       assert.is_false(ui.term_has_open_win(terms[2]))
       assert.is_false(ui.term_has_open_win(terms[1]))
@@ -213,8 +199,11 @@ describe("ToggleTerm tests:", function()
     it("should open a hidden terminal and a visible one", function()
       local hidden = Terminal:new({ hidden = true }):toggle()
       local visible = Terminal:new():toggle()
-      hidden:toggle()
-      visible:toggle()
+      assert.is_true(hidden:is_open())
+      assert.is_true(visible:is_open())
+      toggleterm.toggle_all()
+      assert.is_true(hidden:is_open())
+      assert.is_false(visible:is_open())
     end)
 
     it("should close all open terminals using toggle all", function()
@@ -226,7 +215,7 @@ describe("ToggleTerm tests:", function()
       assert.is_false(ui.term_has_open_win(test2))
     end)
 
-    it("should open all open terminals using toggle all", function()
+    it("reopens all listed terminals after toggle all", function()
       local test1 = Terminal:new():toggle()
       local test2 = Terminal:new():toggle()
       toggleterm.toggle_all()

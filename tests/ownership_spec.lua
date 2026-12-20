@@ -8,6 +8,105 @@ describe("Job ownership", function()
   before_each(function() plugin.setup({ start_in_insert = false }) end)
   after_each(reset)
 
+  for _, hook in ipairs({ "on_create", "on_open" }) do
+    it("never sends pending input to a replacement from " .. hook, function()
+      plugin.setup({
+        start_in_insert = false,
+        [hook] = function(self)
+          self[hook] = nil
+          self:shutdown()
+          self:spawn()
+        end,
+      })
+      assert.has_error(
+        function() plugin.exec("exit 5", { id = 1, open = hook == "on_open" }) end,
+        "ToggleTerm: terminal changed before input could be sent"
+      )
+      assert.equals(-1, fn.jobwait({ terms.get(1).job_id }, 0)[1])
+    end)
+  end
+
+  it("rejects a mismatched buffer channel before writing", function()
+    local a, b = Terminal:new(), Terminal:new({ id = 2 })
+    a:spawn()
+    b:spawn()
+    local id = a.job_id
+    a.job_id = b.job_id
+    local ok = pcall(a.write, a, "exit 4")
+    a.job_id = id
+    assert.is_false(ok)
+    assert.equals(-1, fn.jobwait({ b.job_id }, 0)[1])
+  end)
+
+  it("does not resurrect a log removed by its restart resolver", function()
+    local t = Terminal:new({ cmd = { "/bin/false" }, close_on_exit = false })
+    t:spawn()
+    assert.is_true(vim.wait(3000, function() return t.exit_code == 1 end))
+    t.cmd = function()
+      t:shutdown()
+      return { "/bin/sh" }
+    end
+    assert.has_error(function() t:restart() end)
+    assert.is_nil(terms.get(t.id))
+  end)
+
+  it("hides every duplicate view once and skips jobs removed by an earlier open", function()
+    local closed = 0
+    local a = Terminal:new({ on_close = function() closed = closed + 1 end }):toggle()
+    vim.cmd.split()
+    local b = Terminal:new()
+    b:spawn()
+    plugin.toggle_all()
+    assert.same({}, fn.win_findbuf(a.bufnr))
+    assert.equals(1, closed)
+    a.on_open = function() b:shutdown() end
+    plugin.toggle_all()
+    assert.is_true(a:is_open())
+    assert.is_nil(terms.get(b.id))
+    _G.___toggleterm_winbar_click(b.id)
+    assert.is_nil(terms.get(b.id))
+  end)
+
+  it("limits ToggleAll to the owning tab and its dedicated terminal tabs", function()
+    plugin.setup({ scope = "tab", start_in_insert = false })
+    local home = api.nvim_get_current_tabpage()
+    local t = Terminal:new():toggle()
+    vim.cmd("tab split")
+    local other = api.nvim_get_current_win()
+    api.nvim_set_current_tabpage(home)
+    plugin.toggle_all()
+    assert.same({ other }, fn.win_findbuf(t.bufnr))
+    local dedicated = Terminal:new({ direction = "tab" }):toggle()
+    api.nvim_set_current_tabpage(home)
+    plugin.toggle_all()
+    assert.is_false(dedicated:is_open())
+    assert.same({ other }, fn.win_findbuf(t.bufnr))
+  end)
+
+  it("adopts all orphaned jobs on the first tab-scoped lookup", function()
+    plugin.setup({ scope = "tab", start_in_insert = false })
+    local home = api.nvim_get_current_tabpage()
+    vim.cmd.tabnew()
+    local a, b = Terminal:new({ id = 1 }), Terminal:new({ id = 2 })
+    a:spawn()
+    b:spawn()
+    vim.cmd.tabclose()
+    assert.equals(1, terms.get_toggled_id())
+    assert.equals(home, a.tabpage)
+    assert.equals(home, b.tabpage)
+  end)
+
+  it("counts only running jobs at every position", function()
+    local done = Terminal:new({ cmd = { "/bin/false" }, close_on_exit = false })
+    done:spawn()
+    assert.is_true(vim.wait(3000, function() return done.exit_code == 1 end))
+    Terminal:new({ id = 7 }):spawn()
+    Terminal:new({ id = 4 }):spawn()
+    assert.equals(4, terms.get_toggled_id(2))
+    assert.equals(7, terms.get_toggled_id(2, true))
+    assert.is_nil(terms.get_toggled_id(3, true))
+  end)
+
   it("recognizes a background view after a cached miss without moving focus", function()
     local editor = api.nvim_get_current_win()
     local t = Terminal:new({ hidden = true }):toggle()

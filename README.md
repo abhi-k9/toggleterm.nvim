@@ -1,34 +1,18 @@
 <!-- panvimdoc-ignore-start -->
 
-<h1 align="center">
-  toggleterm.nvim
-</h1>
+# toggleterm.nvim
 
 <!-- panvimdoc-ignore-end -->
 
-<!-- panvimdoc-ignore-start -->
-
-<p align="center">A <i>neovim</i> plugin to persist and toggle multiple terminals during an editing session</p>
-
-<!-- panvimdoc-ignore-end -->
-
-<!-- panvimdoc-ignore-start -->
-
-![toggleterm in action](https://user-images.githubusercontent.com/22454918/224485816-8b0cb1b8-b0e6-4da6-9d71-a7299d39f1a0.gif)
-
-<!-- panvimdoc-ignore-end -->
-
-<!-- panvimdoc-ignore-start -->
-
-New contributors can run a local checkout, trace a terminal from command to shell, and run the tests with the [developer guide](CONTRIBUTING.md).
-
-<!-- panvimdoc-ignore-end -->
+Keep shells and terminal programs running while you hide, reopen or switch
+their windows. Use a terminal ID to return to one job, or toggle a whole
+group of splits together.
 
 ## Requirements
 
-This fork requires Neovim 0.12 or newer. Linux CI tests 0.12, 0.13 and nightly.
-Windows and macOS run a terminal smoke test on 0.13. Git is optional for users.
-Install it to enable project-root lookup with `dir=git_dir`.
+Use Neovim 0.12 or newer. CI covers 0.12, 0.13 and nightly on Linux and
+runs smoke and lifecycle tests on macOS and Windows with 0.13.
+Install Git for project-root lookup with `dir=git_dir`.
 
 ## Installation
 
@@ -43,14 +27,11 @@ With lazy.nvim, add this entry to your plugin list. The `opts` table is passed t
 { "abhi-k9/toggleterm.nvim", branch = "main", opts = {} }
 ```
 
-With packer.nvim, add this inside your startup function.
+With Neovim's built-in package manager, put this in your `init.lua`.
 
 ```lua
-use {
-  "abhi-k9/toggleterm.nvim",
-  branch = "main",
-  config = function() require("toggleterm").setup() end,
-}
+vim.pack.add({ "https://github.com/abhi-k9/toggleterm.nvim" })
+require("toggleterm").setup()
 ```
 
 With vim-plug, put the declaration between your existing `plug#begin()` and
@@ -152,7 +133,9 @@ when you move or disable the plugin binding.
   `"vertical"`, `"float"` and `"tab"`. Split `size` defaults to 12 rows or
   columns. It can also be a function of the terminal, such as
   `size = function(term) return term.direction == "vertical" and 40 or 12 end`.
-  `persist_size = true` remembers the last size for each split direction.
+  An explicit `size` on a command takes priority. With `persist_size = true`
+  (the default), the last size for that direction takes priority over the
+  setup value. Set it to `false` to skip the saved size.
   `responsiveness.horizontal_breakpoint` sets the editor width below which
   horizontal terminals stack vertically. Its default of 0 disables the breakpoint.
 - **Focus and input.** `scope` defaults to `"global"`. Set it to `"tab"` for
@@ -170,10 +153,11 @@ when you move or disable the plugin binding.
   until you wipe their buffers. A command sent to an interactive shell can
   finish while the shell continues to run.
 - **Appearance.** `hide_numbers` and `auto_scroll` default to `true`.
-  `shade_terminals`, `shade_filetypes`, `shading_factor` (default -30) and
-  `shading_ratio` (default -3) control background shading. To supply your own
-  background, set `shade_terminals = false` and use `highlights`, for example
-  `highlights = { Normal = { guibg = "#202020" } }`.
+  ToggleTerm shades its own windows by default. `shading_factor` defaults to
+  -30 and `shading_ratio` to -3 for bright backgrounds. To shade other terminal
+  buffers, set `shade_filetypes = { "none", "fzf" }`. `"none"` matches an empty
+  filetype. To supply your own background, set `shade_terminals = false` and
+  use `highlights = { Normal = { guibg = "#202020", gui = "bold,italic" } }`.
 - **Floating windows.** Set `float_opts.border` to a Neovim border style or
   `"curved"`. The default is `"single"`. Set `width`, `height`, `row` and
   `col` to numbers or functions of the terminal. `winblend` controls
@@ -235,9 +219,8 @@ To rename an existing terminal, run `:ToggleTermSetName`.
 
 `size` and `direction` are ignored if the command closes a terminal.
 
-#### Caveats
-
-- Having multiple terminals with different directions open at the same time is unsupported.
+Use one layout direction for terminals displayed together. Mixed directions
+in a single group are unsupported.
 
 ### `ToggleTermToggleAll`
 
@@ -271,9 +254,21 @@ Run a shell command in a numbered terminal. Quote values that contain spaces. Un
 The count selects the terminal. Without a count, `:TermExec` uses the
 lowest running, listed ID in scope. It starts a shell if none is running.
 A numbered send to a completed job gives a restart hint and preserves the output.
-Quoted commands support Neovim command-line expansion. For example,
-`cmd="echo %:p"` includes the current file's full path. Escape a literal
-`%` with a backslash. See `:help expandcmd()`.
+Quoted `cmd` values use Neovim's `expandcmd()`. Escape a literal `%` with a
+backslash. Expanded filenames can contain shell syntax. For a command that
+uses the current file, pass a literal argument list to `Terminal:new()`.
+
+```lua
+local Terminal = require("toggleterm.terminal").Terminal
+Terminal:new({
+  cmd = { "git", "diff", "--", vim.fn.expand("%:p") },
+  close_on_exit = false,
+}):open()
+```
+
+Use `:TermExec` and the send commands only with trusted input. They type into
+the program currently running in the terminal, which might be a shell, a
+REPL or another interactive application.
 
 Use the same `dir`, `size`, `direction` and `name` options as `:ToggleTerm`.
 If the job's last known directory disappears, `:TermExec` stops before
@@ -322,10 +317,8 @@ build:open() -- A failure leaves the build log visible.
 ```
 -->
 
-This command allows you to open a new terminal at the next available count.
-It's helpful in combination with `TermSelect` (see below) to work with
-terminals without needing to remember numbers. The `size`, `dir`, `direction`
-and `name` arguments work the same as in `ToggleTerm`.
+`:TermNew` opens the first free ID. It accepts `size`, `dir`, `direction` and
+`name`, just like `:ToggleTerm`. Use `:TermExec` for `cmd`, `open` and `go_back`.
 
 ### TermSelect
 
@@ -462,18 +455,6 @@ The Ex commands trim whitespace at both ends of each line. The Visual and motion
 pass `false` as the second argument to preserve it. This is useful for Python
 blocks sent to an IPython shell started with `ipython --no-autoindent`.
 
-<!-- panvimdoc-ignore-start -->
-
-Example:
-
-<!-- panvimdoc-ignore-end -->
-
-<!-- panvimdoc-ignore-start -->
-
-<video src="https://user-images.githubusercontent.com/18753533/159889865-724becab-877b-45a2-898e-820afd6a4ee1.mov" controls="controls" muted="muted" height="640px"></video>
-
-<!-- panvimdoc-ignore-end -->
-
 ### ToggleTermSetName
 
 <!-- panvimdoc-include-comment
@@ -484,26 +465,6 @@ Example:
 
 Use `:2ToggleTermSetName build` to rename terminal 2 in the picker, winbar and open float title.
 Omit the count to pick a terminal, or omit the name to enter one at a prompt.
-
-### Set terminal shading
-
-ToggleTerm shades its windows by default. Set `shade_terminals = false`
-to use your own colors. To apply shading to other Neovim terminal buffers,
-set `shade_filetypes = { "none", "fzf" }`. The value `"none"` matches
-a terminal with an empty filetype.
-
-### Set persistent size
-
-By default, this plugin will persist the size of horizontal and vertical terminals.
-Split terminals in the same direction always have the same size.
-You can disable this behaviour by setting `persist_size = false` in the setup object.
-Disabling this behaviour forces the opening terminal size to the `size` defined in the setup object.
-
-```lua
-require'toggleterm'.setup{
-  persist_size = false
-}
-```
 
 ### Terminal window mappings
 
@@ -551,7 +512,7 @@ tt.exec("git status", {
 tt.exec({ "echo one", "echo two" }, { id = 2, open = false })
 ```
 
-All options are optional. `exec` takes a string or a list of lines. `open`
+`exec` takes a string or a list of lines. `open`
 and `go_back` default to `true`. The positional signature remains
 `exec(cmd, id, size, dir, direction, name, go_back, open)`.
 Lua paths are resolved at the call site. Commands passed through Lua are
@@ -585,18 +546,13 @@ local active = terms.get_all(false, vim.api.nvim_get_current_tabpage())
 `get_all(include_hidden, tabpage)` lists terminals by ID across all tabs unless
 you supply an owner tabpage handle. `find(predicate)` returns the first match
 in unspecified order, including hidden jobs. `get_focused_id()`,
-`get_last_focused()` and `get_toggled_id(position)` report current focus,
-the last listed terminal and an ID at a one-based position in scope.
-`next_id()` finds the first free ID. `identify(buffer_name)` extracts the ID
-and object for a marked terminal name, defaulting to the current buffer.
+`get_last_focused()` and `get_toggled_id(position, running_only)` report current focus,
+the last focused listed terminal and an ID at a one-based position in scope.
+Pass `true` for `running_only` to skip retained output. `next_id()` finds
+the first free ID. `identify()` checks the current buffer. `identify(name)`
+reads the ID from a marked session buffer name.
 
-### Custom Terminals
-
-![lazy git](https://user-images.githubusercontent.com/22454918/116447435-e69f1480-a84f-11eb-86dd-19fa29646aa1.png)
-_using [lazygit](https://github.com/jesseduffield/lazygit)_
-
-Toggleterm also exposes the `Terminal` class so that this can be used to create custom terminals
-for showing terminal UIs like `lazygit`, `htop` etc.
+### Custom terminals
 
 Pass options to `Terminal:new()` to override the configured defaults for one
 terminal. Use `cmd` for the process to launch (it defaults to the configured
@@ -605,49 +561,27 @@ label. Per-terminal overrides include `direction`, `float_opts`, `highlights`,
 `env`, `clear_env`, `auto_scroll`, `close_on_exit` and the lifecycle callbacks.
 
 Use a list such as `cmd = { "git", "status", "--short" }` to run a
-program directly with literal arguments. A string such as `cmd = "git status | less"`
+program directly with literal arguments. A relative executable such as
+`"./build"` is resolved from the job's `dir`. A bare name uses `PATH`.
+A string such as `cmd = "git status | less"`
 uses the editor shell, including its quoting and redirection. A command
 function can return either form. The shell resolver runs once per new shell.
 An invalid executable in an argument list or a missing configured shell
 fails before a window opens. A command invoked inside a shell can instead
 exit with an error. Use `close_on_exit = "on_success"` to inspect it.
 
-#### Custom terminal usage
-
-```lua
-local Terminal = require('toggleterm.terminal').Terminal
-local lazygit = Terminal:new({ cmd = "lazygit", hidden = true })
-
-vim.keymap.set("n", "<leader>g", function() lazygit:toggle() end, { silent = true })
-```
-
-This will create a new terminal, but the specified command is not being run immediately.
-The command will run once the terminal is opened. Alternatively `term:spawn()` can be used
-to start the command in a background buffer without opening a terminal window yet. Setting
-`hidden = true` omits the terminal from the default picker and navigation.
-Use the returned object, a numbered `:TermFocus`, or `:TermSelect!` to reach it.
-
-To assign a custom terminal an ID, use `count` and spawn it before addressing
-it by number. The following starts lazygit in the background. Open it with
-`:5TermFocus` (assuming ID 5 is free).
-
-```lua
-local Terminal = require("toggleterm.terminal").Terminal
-local lazygit = Terminal:new({ cmd = "lazygit", count = 5 })
-lazygit:spawn()
-```
-
-You can also set a custom layout for a terminal.
+For example, keep a floating [lazygit](https://github.com/jesseduffield/lazygit)
+session outside the default picker and navigation. `Terminal:new()` prepares
+the object. The first toggle starts the program.
 
 ```lua
 local Terminal = require("toggleterm.terminal").Terminal
 local lazygit = Terminal:new({
-  cmd = "lazygit",
+  cmd = { "lazygit" },
   dir = "git_dir",
+  hidden = true,
   direction = "float",
-  float_opts = {
-    border = "double",
-  },
+  float_opts = { border = "double" },
   on_open = function(term)
     vim.keymap.set("n", "q", function() term:close() end, { buf = term.bufnr })
   end,
@@ -655,6 +589,11 @@ local lazygit = Terminal:new({
 
 vim.keymap.set("n", "<leader>g", function() lazygit:toggle() end, { silent = true })
 ```
+
+Use `term:spawn()` to start without a window. An ID is reserved at startup.
+For a numbered helper, pass `id = 5` to `Terminal:new()` and start it before
+using `:5TermFocus`. If that ID is already registered, `Terminal:new()`
+returns the existing terminal. `:TermSelect!` includes hidden helpers.
 
 Call `term:close()` to hide the window and keep the job alive. Call
 `term:shutdown()` to wipe its buffer and release its ID.
@@ -689,12 +628,12 @@ partial lines, and a terminal PTY can combine stdout and stderr.
 `on_exit(term, job_id, code, event)` sees `term.exit_code` before automatic
 cleanup. A replacement job started in this hook survives the previous exit.
 Use `vim.schedule` for deferred editor work and check the ID and window
-again when it runs.
+again when it runs. A send fails if an open or creation hook replaces the
+target job before input is written.
 
 ### Statusline
 
-To tell each terminal apart you can use the terminal buffer variable `b:toggle_number`
-in your statusline
+Use the buffer variable `b:toggle_number` to display the terminal ID.
 
 ```vim
 let &statusline .= '%{exists("b:toggle_number") ? "term ".b:toggle_number : ""}'
@@ -709,17 +648,10 @@ to send it to terminal 2. The third argument requests a split size of 12.
 command! -count=1 TermGitStatus lua require("toggleterm").exec("git status", <count>, 12)
 ```
 
-### Open multiple terminals side-by-side
+### Open multiple terminals side by side
 
-Use a horizontal or vertical split for each terminal. In the first terminal,
-press `Ctrl-\` followed by `Ctrl-N` to leave terminal input mode.
-
-![First terminal split](https://user-images.githubusercontent.com/31947091/133395516-22fef1e6-633d-4964-9175-f76fabf66794.png)
-
-Run `:2ToggleTerm` to open a second split beside the first. With the example
-`open_mapping`, pressing `2<C-\>` does the same thing.
-
-![Two terminal splits](https://user-images.githubusercontent.com/31947091/133396789-fdf68b30-3a8c-440b-822f-6549f282c4fc.png)
+Run `:1ToggleTerm`, press `Ctrl-\` then `Ctrl-N` to enter Terminal-Normal mode,
+and run `:2ToggleTerm`. Use `:ToggleTerm` to hide and restore both splits.
 
 ## Troubleshooting
 
@@ -733,49 +665,15 @@ Run `:2ToggleTerm` to open a second split beside the first. With the example
 - **The shell exits immediately.** Check `:set shell? shellcmdflag?` and try
   `:terminal` in a clean Neovim session. Try `close_on_exit = false` to read
   the output. Check `env` and `clear_env` if a command is missing.
-  See the [PowerShell configuration example](https://github.com/akinsho/toggleterm.nvim/wiki/Tips-and-Tricks#using-toggleterm-with-powershell)
-  for shell flags and quoting.
+  On Windows, check `:help shell-powershell` for shell settings.
 - **The log is visible but input fails.** Inspect `term.exit_code`. A finished
   process has no input channel. Run `:TermRestart` to start it again or wipe
   its output with `:bwipeout`.
 
-## Roadmap
-
-See the [benchmark results](BENCHMARKS.md) for reproducible timing and cleanup checks.
-
-The fork focuses on persistent terminal sessions, reliable shell integration
-and predictable layouts. Areas for future work include mixed split directions,
-additional Windows shell configurations and restoring more terminal layouts across editor restarts. Include your Neovim version, shell, minimal setup and reproduction
-steps when reporting issues.
-
 <!-- panvimdoc-ignore-start -->
 
-## Screenshots
-
-### Multiple orientations
-
-- **Float**
-
-![floating window](https://user-images.githubusercontent.com/22454918/115306123-42d2ac00-a15f-11eb-84fc-c4246ee82a09.png)
-
-
-- **Vertical**
-
-![vertical-terms](https://user-images.githubusercontent.com/22454918/224485828-cd509271-8288-46e2-afb4-4e520fa049cb.png)
-
-
-- **Tab**
-
-![tab orientation](https://user-images.githubusercontent.com/22454918/133490969-6a59e623-79db-4ca7-a73b-ef4b24a73b91.gif)
-
-
-### Send commands to different terminals
-
-![exec](https://user-images.githubusercontent.com/22454918/112119367-36d1e980-8bb5-11eb-9787-5936391127a3.gif)
-
-
-### Winbar
-
-<img width="1728" alt="image" src="https://user-images.githubusercontent.com/22454918/179199998-75ec16cb-8271-490e-925f-6c82c50ffc5d.png">
+See the [developer guide](CONTRIBUTING.md) for a minimal reproduction,
+tests and generated help. The [benchmark guide](BENCHMARKS.md) covers
+resource cleanup and performance checks.
 
 <!-- panvimdoc-ignore-end -->

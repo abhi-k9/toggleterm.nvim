@@ -12,12 +12,17 @@ nvim -u NONE -i NONE --cmd 'set runtimepath^=.' -c 'lua require("toggleterm").se
 
 Run `:1ToggleTerm` and type `echo hello` at the shell prompt. Press `Ctrl-\` then `Ctrl-N` to enter Terminal-Normal mode. Run `:1ToggleTerm` again to hide the window, then `:1TermFocus` to see the same shell and output. Restart this checkout session after editing Lua files so Neovim loads your changes.
 
-## Follow one toggle through the code
+## From a command to a job
 
-1. Start in [lua/toggleterm.lua](lua/toggleterm.lua). `setup()` registers commands, mappings and editor events. `:1ToggleTerm` calls `toggle_command()`, which parses the arguments and passes the count to `toggle()`. A positive count selects an ID. An unnumbered toggle saves or restores a group of windows.
-2. Follow `get_or_create_term()` into [terminal.lua](lua/toggleterm/terminal.lua). Construction only prepares a Lua object. `open()` and `spawn()` share a startup path. Only `open()` creates a window with [ui.lua](lua/toggleterm/ui.lua).
-3. Read `start()` in [job.lua](lua/toggleterm/job.lua). It registers the ID before `jobstart()` fires `TermOpen`. For live jobs `identify()` verifies the current buffer and its local ID against the registry. Only session restoration uses `identify(name)` to parse a marked shell command. Direct argv jobs have no marker. A startup error releases resources created for that attempt.
-4. Compare `:1TermExec cmd="echo hello" open=0`. A background job has a buffer and channel. Code that needs a window belongs in the open path or the `on_open` hook.
+`setup()` registers commands, mappings and autocommands. A count on
+`:ToggleTerm` selects an ID. Without a count, it saves or restores a group
+of windows. `Terminal:new()` prepares an object. `open()` and `spawn()` share
+a startup path, and only `open()` requests a window. Run
+`:2TermExec cmd="echo hello" open=0` to exercise a background start.
+
+`job.start()` registers the ID before `jobstart()` fires `TermOpen`. Live
+lookups check both the current buffer and its local ID. Session restoration
+can identify marked shell commands by name. Direct argv jobs have no marker.
 
 ## Terminal lifecycle
 
@@ -60,7 +65,12 @@ anything. A close request must stay with its original target.
 See [ownership tests](tests/ownership_spec.lua) and the
 [window benchmark](BENCHMARKS.md#surviving-window-recovery).
 
-To inspect a terminal in that session, run `:lua print(vim.inspect(require("toggleterm.terminal").get(1)))`. Compare `job_id`, `bufnr` and `window` before and after hiding and reopening it. IDs are shared across tabs. With `scope = "tab"`, the owning tab determines which terminals appear in navigation and which view an unnumbered toggle restores.
+Compare just the handles before and after reopening a window. The full
+object can contain private commands and environment variables.
+
+```vim
+:lua local t = require("toggleterm.terminal").get(1); if t then print(t.id, t.job_id, t.bufnr, t.window) end
+```
 
 ## Where to make a change
 
@@ -83,7 +93,7 @@ on the UI. Public lookup functions are also available from `toggleterm.terminal`
 `dofile` before any plugin modules are on the runtime path. Test new Ex
 commands both cold and after setup. [manager.lua](lua/toggleterm/manager.lua)
 uses `vim.ui.select` and `vim.ui.input`. Recheck job identity whenever a
-picker or prompt yields control. Directory filters operate on tracked paths,
+picker or prompt yields control. See [management tests](tests/management_spec.lua). Directory filters operate on tracked paths,
 so never send a probe to an interactive shell.
 
 Keep `dir` unexpanded in the parser. Check the literal path in the invoking
@@ -101,65 +111,44 @@ shutdown check the buffer's channel before stopping any job. The shared
 
 ## Run the checks
 
-Run these commands from the repository root. The smoke test exercises opening, hiding, reopening and tab-local focus. CI runs it on Linux, macOS and Windows.
+Use the repository root for each command. The smoke and lifecycle drivers
+use real PTYs on Linux, macOS and Windows. The lifecycle driver reports
+which optional shells it found. Windows exercises cmd.exe, Windows
+PowerShell and PowerShell 7 with a UI attached.
 
 ```sh
 nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
 nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
 ```
 
-The lifecycle driver includes a deliberate exception to the usual wait for
-child readiness. It writes to an invisible job and immediately shuts it down
-before the event loop can drain the input. Keep the write and shutdown
-adjacent to exercise Neovim 0.13's pending-write behavior. A second case
-uses a real background shell, waits for its output and verifies that a
-separate PTY survives shutdown. On Windows this must leave the embedded
-editor running too. Keep the stop-and-poll workaround limited to writes
-in the current event-loop turn.
+Keep the immediate write and shutdown adjacent in the lifecycle tests.
+Neovim 0.13 can stall during a pending PTY write. Limit explicit stop and
+poll to the same event-loop turn as the write. External buffer wipes skip
+`shutdown()`. Only run fast events in `BufWipeout` because `jobwait()` can
+recursively dispatch channel cleanup.
 
-An external buffer wipe skips `shutdown()`. The channel may already be gone
-when `BufWipeout` runs. The wipe handler lets libuv complete pending writes
-using only fast events. Calling `jobwait()` here can recursively dispatch
-Neovim's terminal cleanup queue. Exercise both adjacent and scheduled wipes
-with a second live PTY before changing this code.
-
-For the [192-cycle audit and paired layout measurements](tests/LIFECYCLE_AUDIT.md),
-run the following command from the checkout. Manual CI runs include the same
-audit on Linux, macOS and Windows.
+On Linux, run the Plenary suite with Neovim 0.12 and 0.13. CI also tests
+nightly. [Test initialization](tests/minimal_init.lua) fetches a pinned
+Plenary revision into the ignored `.tests/` directory on first use.
 
 ```sh
-nvim --headless -u NONE -i NONE -l tests/lifecycle_audit.lua
-```
-
-The lifecycle driver launches real PTYs, tests rapid hide/reopen and
-restart cycles, verifies the final output and checks ownership at shutdown.
-The Windows runner attaches a UI to exercise ConPTY with cmd.exe, Windows
-PowerShell and PowerShell 7. On Unix it reports unavailable optional shells.
-See [BENCHMARKS.md](BENCHMARKS.md) for the comparison driver.
-
-For the full suite, use Neovim 0.12, 0.13 or nightly on Linux to match CI. On first run, the [test initialization file](tests/minimal_init.lua) uses Git to fetch a pinned Plenary commit into the ignored `.tests/` directory. Each spec runs in a child Neovim with the same initialization file.
-
-```sh
-nvim --headless -u tests/minimal_init.lua \
+nvim --headless -i NONE -u tests/minimal_init.lua \
   -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua', sequential = true}"
 ```
 
-To run just the workflow cases on Linux, replace `tests/` after `PlenaryBustedDirectory` with `tests/workflows_spec.lua`. For asynchronous job tests, wait for an observable result such as output, an exit callback or a buffer being wiped. For input-mode tests use the embedded editor in `tests/state_spec.lua`. It can process `startinsert` while the parent waits for the actual mode.
-
-Check runtime formatting with the same StyLua version as CI (2.3.1).
-
-```sh
-stylua --check --config-path=stylua.toml lua/ tests/
-```
-
-For user-facing behavior changes, update the [README](README.md).
+To run one spec, replace `tests/` after `PlenaryBustedDirectory` with its path.
+Wait for observable output, an exit or a buffer wipe in asynchronous tests.
+Use the embedded editor in [state_spec.lua](tests/state_spec.lua) for input
+mode changes. Manual CI runs also perform the
+[192-cycle lifecycle audit](BENCHMARKS.md#lifecycle-audit) on each platform.
 
 ## Static analysis and generated help
 
-CI uses LuaLS 3.19.2. Run it from the repository root after changing the runtime.
-The settings in `.luarc.json` declare LuaJIT and Neovim's `vim` global.
+Match the versions in the [workflow](.github/workflows/ci.yml) for StyLua,
+LuaLS and panvimdoc. `.luarc.json` declares LuaJIT and Neovim's `vim` global.
 
 ```sh
+stylua --check --config-path=stylua.toml lua/ tests/
 lua-language-server --check=lua --checklevel=Warning \
   --configpath="$PWD/.luarc.json" --logpath="$PWD/.tests/luals"
 ```
@@ -170,7 +159,7 @@ once. Run the generator after every README change and commit both files.
 
 ```sh
 git clone https://github.com/kdheepak/panvimdoc.git .tests/panvimdoc
-git -C .tests/panvimdoc checkout 3ff7d8a4c9f0e09719ae3f2d2831f9f3e964680c
+git -C .tests/panvimdoc checkout 15695a1da392c3d863e764830ff5feacdcf592de
 LUA_PATH=".tests/panvimdoc/?.lua;;" bash .tests/panvimdoc/panvimdoc.sh \
   --project-name toggleterm --input-file README.md \
   --vim-version 'Neovim >= 0.12.0' --treesitter true \
@@ -182,23 +171,12 @@ in the checkout session. Leave the local `doc/tags` index out of commits.
 
 ## Release automation
 
-Use Conventional Commit subjects such as `fix: restore editor focus`. Once the
-checks on a push to `main` pass, a read-only job previews release-please's
-proposed version and changelog in the Actions run summary. The configuration
-starts at the upstream 2.13.1 release commit. The manifest records that
-version because this fork has no corresponding GitHub release.
+Use Conventional Commit subjects such as `fix: restore editor focus`. After
+checks pass on `main`, the read-only preview shows the proposed version
+and changelog in the Actions summary. The manifest starts at upstream
+2.13.1. Keep it in sync with release-please.
 
-GitHub can allow publishing tags while blocking automated PR creation.
-The default workflow respects that policy. To create or update a release
-PR under your own account, review the preview, authenticate the GitHub CLI
-and use a current Node.js installation to run the following from the checkout.
-
-```sh
-npx --yes release-please@17.12.0 release-pr \
-  --repo-url=abhi-k9/toggleterm.nvim --target-branch=main \
-  --token="$(gh auth token)"
-```
-
+Publishing tags and opening automated pull requests use separate permissions.
 For automatic PR creation, set the Actions variable `RELEASE_PR_ENABLED=true`
 only if the repository already permits the Actions token to create PRs.
 Alternatively, configure `WORKFLOW_ACCESS_TOKEN` for a release identity scoped

@@ -161,14 +161,25 @@ recursively dispatch channel cleanup.
 
 On Linux, run the Plenary suite with Neovim 0.12 and 0.13. CI also tests
 nightly. [Test initialization](tests/minimal_init.lua) fetches a pinned
-Plenary revision into the ignored `.tests/` directory on first use.
+[Plenary fork](https://github.com/abhi-k9/plenary.nvim) revision into the
+ignored `.tests/` directory on first use. Its runner collects a timed-out
+editor and drains its output before moving on. This dependency is only for tests.
 
 ```sh
 nvim --headless -i NONE -u tests/minimal_init.lua \
   -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua', sequential = true}"
 ```
 
-To run one spec, replace `tests/` after `PlenaryBustedDirectory` with its path.
+For a single spec, use the file command with the same initialization.
+
+```sh
+nvim --headless -i NONE -u tests/minimal_init.lua \
+  -c "PlenaryBustedFile tests/terminal_spec.lua {minimal_init = 'tests/minimal_init.lua', sequential = true}"
+```
+
+The [timeout regression](tests/harness_spec.lua) runs a deliberately blocked
+spec in a separate harness. The inner run must fail and collect the editor
+before the outer test can pass.
 Wait for observable output, an exit or a buffer wipe in asynchronous tests.
 Use the embedded editor in [state_spec.lua](tests/state_spec.lua) for input
 mode changes. Manual CI runs also perform the

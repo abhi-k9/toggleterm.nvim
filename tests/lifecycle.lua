@@ -181,6 +181,13 @@ local function confirm_restored_view(term, bin, marker)
   elseif bin == "nu" then
     variable = "$env.TT_VIEW_ACK"
   end
+  -- A command can publish its file before the shell restores interactive
+  -- input and enables bracketed paste. Wait for a prompt after the resize.
+  -- Split the literal so that input echo cannot satisfy the wait.
+  if vim.tbl_contains({ "bash", "zsh", "sh" }, vim.fs.basename(bin)) then
+    term:write("PS1='paste-'ready")
+    wait_for(function() return visible_text(term):find("paste-ready", 1, true) ~= nil end, "prompt")
+  end
   tt.exec({ "echo restored", "echo " .. variable }, { id = term.id, bracketed_paste = true })
   wait_for(
     function() return visible_text(term):gsub("\n", ""):find(marker, 1, true) ~= nil end,

@@ -102,9 +102,11 @@ describe("Terminal output in an attached UI", function()
     output([[printf '\033[?1049lrestored\n']], "restored")
     assert.same(before, lua("return view()"))
     assert.same(second, lua("return view(copy)"))
-    lua("vim.bo[buf].scrollback = 100")
+    -- Some terminal backends limit history by memory pages. Verify that
+    -- rows were discarded without depending on the allocation granularity.
+    lua("previous = last(); vim.bo[buf].scrollback = 100")
     output("seq 300; echo truncated", "truncated")
-    assert.is_true(lua("return last() < 200 and row() < last() and row(copy) < last()"))
+    assert.is_true(lua("return last() < previous and row() < last() and row(copy) < last()"))
     keys("G", "row(copy) == last()")
     output("echo resumed", "resumed")
     assert.is_true(lua("return row(copy) == last() and row() < last()"))

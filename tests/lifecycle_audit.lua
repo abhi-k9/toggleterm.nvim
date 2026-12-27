@@ -327,7 +327,7 @@ end
 
 -- Run the captured callbacks of an actual superseded channel in a chosen
 -- order. An OS scheduling race cannot guarantee all three arrive late.
-local function replay_callbacks(reuse)
+local function replay_callbacks(reuse, scroll)
   context = reuse and "reopen old object" or "replace object"
   local callbacks, delivered, exits = nil, 0, 0
   local function capture(_, _, data)
@@ -336,6 +336,7 @@ local function replay_callbacks(reuse)
   local function create()
     return Terminal:new({
       cmd = command(0),
+      auto_scroll = scroll,
       id = 37,
       env = { TT_AUDIT = token },
       dir = tmp,
@@ -365,14 +366,16 @@ local function replay_callbacks(reuse)
       callbacks.on_stderr(channel, { "synthetic" }, "stderr")
     end
   end
-  -- A single turn delivers all chunks to user hooks but schedules one scroll.
+  -- A single turn delivers all chunks. Native following has no queued
+  -- scroll. The legacy policy queues exactly one for the entire burst.
+  local expected = scroll == "always" and 1 or 0
   burst()
   settle()
-  check(delivered == 50 and scrolls == 1, "visible callback batching")
+  check(delivered == 50 and scrolls == expected, "visible callback batching")
   old:close()
   burst()
   settle()
-  check(delivered == 100 and scrolls == 1, "hidden callback batching")
+  check(delivered == 100 and scrolls == expected, "hidden callback batching")
   old:open()
   settle()
   scrolls = 0
@@ -483,8 +486,10 @@ local function run()
     end
     table.insert(report.checkpoints, sample())
   end
-  replay_callbacks(false)
-  replay_callbacks(true)
+  for _, scroll in ipairs({ true, "always" }) do
+    replay_callbacks(false, scroll)
+    replay_callbacks(true, scroll)
+  end
   report.after = sample()
   context = "cleanup"
   if report.os == "Linux" then

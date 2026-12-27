@@ -152,7 +152,16 @@ when you move or disable the plugin binding.
   in the buffer, or `"on_success"` to keep failed jobs available in `:TermSelect`
   until you wipe their buffers. A command sent to an interactive shell can
   finish while the shell continues to run.
-- **Appearance.** `hide_numbers` and `auto_scroll` default to `true`.
+- **Scrollback.** With `auto_scroll = true` (the default), a new job's first
+  view starts on the last row. Press `Ctrl-\` then `Ctrl-N` for Terminal-Normal
+  mode. Move up to read earlier output, even while another split has focus.
+  Press `G` to follow again or `i` to type at the program's cursor. Each view
+  follows independently. Old text can still expire at Neovim's `'scrollback'`
+  limit. Explicit sends still scroll the target window to the bottom.
+  Set `auto_scroll = false` to skip initial positioning. Neovim still follows
+  its last row. Use `"always"` for the previous behavior that returns the
+  tracked window to the bottom on each output batch.
+- **Appearance.** `hide_numbers` defaults to `true`.
   ToggleTerm shades its own windows by default. `shading_factor` defaults to
   -30 and `shading_ratio` to -3 for bright backgrounds. To shade other terminal
   buffers, set `shade_filetypes = { "none", "fzf" }`. `"none"` matches an empty
@@ -425,7 +434,7 @@ Use `:2,5ToggleTermSendVisualLines 3` to send lines 2 through 5 to terminal 3,
 regardless of any earlier Visual selection. Visual selections support UTF-8,
 blockwise mode and `'selection'`. An explicit range has only line numbers.
 `ToggleTermSendVisualSelection` uses columns when its range matches the Visual
-marks and otherwise sends whole lines. Each batch uses one channel write.
+marks and otherwise sends whole lines. Ordinary sends use one channel write per batch.
 
 To send a selection with its indentation intact, add this Visual mode mapping.
 
@@ -435,6 +444,32 @@ vim.keymap.set("x", "<leader>s", function()
   require("toggleterm").send_lines_to_terminal("visual_lines", false, { args = id })
 end)
 ```
+
+For an interactive program such as IPython, wait for its prompt in a known
+terminal. Use the fourth argument to opt into bracketed paste for one send.
+This example sends the selected lines to terminal 3 with indentation intact.
+
+```lua
+vim.keymap.set("x", "<leader>p", function()
+  require("toggleterm").send_lines_to_terminal("visual_lines", false, { args = 3 }, true)
+end)
+```
+
+For a Lua string or list, use the equivalent option on `exec`.
+
+```lua
+require("toggleterm").exec({ "if True:", "    print(42)" }, {
+  id = 3, open = false, bracketed_paste = true,
+})
+```
+
+Both forms require an explicit running ID. Neovim adds brackets only while
+the program requests them. **Use trusted text at a ready prompt.** Without
+brackets, the program can execute each line immediately. The paste keeps
+blank lines and trailing newlines, then sends the job's usual submit key
+once outside the paste. Control keys and tabs that `'termpastefilter'` would
+strip are rejected. Use spaces if the filter blocks tabs. Ordinary sends
+and the Ex commands keep their existing behavior.
 
 To send a motion, set Neovim's operator function. Press `<leader>s` followed by
 a motion such as `iw` for a word. Use `<leader>ss` for the current line.

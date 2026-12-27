@@ -168,6 +168,55 @@ describe("Job ownership", function()
     api.nvim_buf_delete(draft, { force = true })
   end)
 
+  it("delivers both streams without scheduling scrolls or forwarding stale chunks", function()
+    local callbacks, received = nil, {}
+    local function record(_, job, data, event) received[#received + 1] = { job, data[1], event } end
+    local t = Terminal:new({ cmd = { "cat" }, on_stdout = record, on_stderr = record })
+    local start = fn.jobstart
+    fn.jobstart = function(cmd, opts)
+      callbacks = opts
+      return start(cmd, opts)
+    end
+    local ok, err = pcall(t.open, t)
+    fn.jobstart = start
+    assert(ok, err)
+    local old, schedule, queued = t.job_id, vim.schedule, 0
+    vim.schedule = function() queued = queued + 1 end
+    local function emit()
+      callbacks.on_stdout(old, { "a" }, "stdout")
+      callbacks.on_stderr(old, { "b" }, "stderr")
+      callbacks.on_stdout(old, { "c" }, "stdout")
+    end
+    ok, err = pcall(emit)
+    vim.schedule = schedule
+    assert(ok, err)
+    assert.equals(0, queued)
+    local expected = { { old, "a", "stdout" }, { old, "b", "stderr" }, { old, "c", "stdout" } }
+    assert.same(expected, received)
+    t:shutdown()
+    emit()
+    t:open()
+    assert.are_not.equal(old, t.job_id)
+    emit()
+    assert.same(expected, received)
+  end)
+
+  it("starts following on first display only, honoring a per-job opt out", function()
+    for _, enabled in ipairs({ true, false }) do
+      local t = Terminal:new({ cmd = "seq 180; read line", auto_scroll = enabled })
+      t:spawn()
+      local function last() return api.nvim_buf_line_count(t.bufnr) end
+      assert.is_true(vim.wait(3000, function() return last() >= 181 end))
+      t:open()
+      assert.equals(enabled and last() or 1, api.nvim_win_get_cursor(t.window)[1])
+      api.nvim_win_set_cursor(t.window, { 25, 0 })
+      t:close()
+      t:open()
+      assert.equals(25, api.nvim_win_get_cursor(t.window)[1])
+      t:shutdown()
+    end
+  end)
+
   it("bounds hidden output searches and forgets a miss when the same window is reused", function()
     local chunks = 0
     local t =

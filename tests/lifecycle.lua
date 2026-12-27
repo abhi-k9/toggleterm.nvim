@@ -29,6 +29,11 @@ end
 if arg and arg[1] == "child" then
   local marker = arg[2]
   fn.writefile({ tostring(fn.getpid()), uv.cwd() }, marker)
+  if arg[3] == "scroll" then
+    for i = 1, 180 do
+      print("worker row " .. i)
+    end
+  end
   print("worker ready")
   if not vim.wait(30000, function() return fn.filereadable(marker .. ".stop") == 1 end, 10) then
     os.exit(9)
@@ -176,7 +181,7 @@ local function confirm_restored_view(term, bin, marker)
   elseif bin == "nu" then
     variable = "$env.TT_VIEW_ACK"
   end
-  term:write("echo " .. variable)
+  tt.exec({ "echo restored", "echo " .. variable }, { id = term.id, bracketed_paste = true })
   wait_for(
     function() return visible_text(term):gsub("\n", ""):find(marker, 1, true) ~= nil end,
     "no output in the restored view from " .. bin
@@ -380,8 +385,10 @@ local function test()
   checkpoint("restarting helper jobs")
   local marker = tmp .. "/child"
   local stream = {}
+  local command = worker(marker)
+  table.insert(command, "scroll")
   local term = Terminal:new({
-    cmd = worker(marker),
+    cmd = command,
     dir = tmp,
     close_on_exit = "on_success",
     on_stdout = function(_, _, chunk) vim.list_extend(stream, chunk) end,
@@ -409,6 +416,9 @@ local function test()
       term:open()
       assert(term.job_id == job and term.bufnr == buf and term:is_focused())
     end
+    wait_for(function() return visible_text(term):find("worker ready") ~= nil end, "worker screen")
+    assert(api.nvim_buf_line_count(buf) > 30)
+    api.nvim_win_set_cursor(term.window, { 20, 0 })
     fn.writefile({ "stop" }, marker .. ".stop")
     wait_for(
       function()
@@ -416,6 +426,7 @@ local function test()
       end,
       "missing retained output"
     )
+    assert(api.nvim_win_get_cursor(term.window)[1] == 20, "exit output moved the reader")
     assert(table.concat(stream):find("last worker line", 1, true))
     assert(fn.jobwait({ job }, 0)[1] ~= -1)
     assert(fn.jobwait({ sentinel.job_id }, 0)[1] == -1)

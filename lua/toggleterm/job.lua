@@ -148,18 +148,27 @@ function M.start(term, command, shell)
     end
   end
 
-  -- Coalesce viewport work across both streams. Deliver every output chunk
-  -- to the user callback even when a scroll is already queued.
+  -- Neovim batches refreshes and follows the last row in each view.
+  -- Only the legacy "always" policy needs extra work. Coalesce both
+  -- streams, but deliver each chunk and never redirect queued work.
   local pending = false
   local function output(handler)
-    if not term.auto_scroll and not handler then return end
+    if term.auto_scroll ~= "always" and not handler then return end
     return function(job, data, event)
       if term._stopping or not owns(job) then return end
-      if term.auto_scroll and not pending and term:is_open() then
+      if term.auto_scroll == "always" and not pending and term:is_open() then
+        local win = term.window
         pending = true
         vim.schedule(function()
           pending = false
-          if owns(job) then term:scroll_bottom() end
+          if
+            not term._stopping
+            and owns(job)
+            and term.window == win
+            and registry.shows_buffer(win, buf)
+          then
+            term:scroll_bottom()
+          end
         end)
       end
       if handler then handler(term, job, data, event) end
@@ -291,6 +300,44 @@ function M.assert_running(term)
   end
 end
 
+local function track_input(term)
+  local id = term.job_id
+  local input = input_jobs[term]
+  if not input or input.id ~= id or not input.current_turn then
+    local write = { id = id, current_turn = true }
+    input_jobs[term] = write
+    vim.schedule(function() write.current_turn = false end)
+  end
+end
+
+-- nvim_put treats array items as lines. Normalize file line endings and
+-- reject control keys, including an embedded end-of-paste, even if the
+-- user's 'termpastefilter' has been relaxed.
+function M.paste_lines(cmd)
+  local text = type(cmd) == "table" and table.concat(cmd, "\n") or cmd
+  text = text:gsub("\r\n", "\n")
+  if text:find("[%z\1-\8\11-\31\127]") or text:find("\194[\128-\159]") then
+    error("ToggleTerm: control characters in terminal paste", 0)
+  end
+  -- Neovim 0.12 filters tabs by default. Silent removal can change code.
+  if text:find("\t") and vim.tbl_contains(vim.opt.termpastefilter:get(), "HT") then
+    error("ToggleTerm: 'termpastefilter' would remove tabs from the paste", 0)
+  end
+  return vim.split(text, "\n", { plain = true })
+end
+
+-- Let Neovim consult this PTY's current bracketed-paste mode. A shell
+-- can turn it off when launching a program and re-enable it at the prompt.
+function M.paste(term, lines)
+  M.assert_running(term)
+  local id, buf = term.job_id, term.bufnr
+  track_input(term)
+  api.nvim_buf_call(buf, function() api.nvim_put(lines, "c", true, false) end)
+  if term.job_id ~= id or term.bufnr ~= buf then
+    error("ToggleTerm: terminal changed during paste", 0)
+  end
+end
+
 ---Join once, including the final line ending, without consuming one Lua
 ---stack slot per selected line.
 ---@param term Terminal
@@ -301,14 +348,8 @@ function M.write(term, cmd)
     if #cmd == 0 then return end
     cmd = table.concat(cmd, term.newline_chr)
   end
-  local id = term.job_id
-  local input = input_jobs[term]
-  if not input or input.id ~= id or not input.current_turn then
-    local write = { id = id, current_turn = true }
-    input_jobs[term] = write
-    vim.schedule(function() write.current_turn = false end)
-  end
-  if fn.chansend(id, cmd .. term.newline_chr) == 0 then
+  track_input(term)
+  if fn.chansend(term.job_id, cmd .. term.newline_chr) == 0 then
     error("ToggleTerm: terminal channel is closed", 0)
   end
 end

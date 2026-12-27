@@ -42,7 +42,7 @@ local is_windows = fn.has("win32") == 1
 --- @field display_name string?
 --- @field hidden boolean? omit this terminal from the default picker and navigation
 --- @field close_on_exit? ExitPolicy true closes on any exit, "on_success" only on status zero
---- @field auto_scroll boolean? whether or not to scroll down on terminal output
+--- @field auto_scroll ScrollPolicy? follow from the last row or force every output batch
 --- @field float_opts table<string, any>?
 
 --- @class Terminal: TermCreateArgs
@@ -270,6 +270,10 @@ function Terminal:restart()
         error("ToggleTerm: the output window changed during restart")
       end
       api.nvim_win_set_buf(self.window, buf)
+      ui.start_following(self, buf)
+    else
+      -- The previous window belonged to the old log.
+      self.window = nil
     end
   end)
   if not ok then
@@ -433,12 +437,12 @@ end
 -- A layout requests a window. Without one, spawning an existing job is a no-op.
 local function start(term, layout)
   local fresh = not term.bufnr or not api.nvim_buf_is_valid(term.bufnr)
-  if layout then
-    term.window = nil
-    if layout.direction then term.direction = layout.direction end
-  elseif not fresh then
-    return term.job_id
-  end
+  if not layout and not fresh then return term.job_id end
+  -- Group restoration can clear a stale handle before reopening a view.
+  -- Keep its saved reading position, just as for an individual reopen.
+  local first_view = fresh or (not term.window and not layout.empty_layout)
+  term.window = nil
+  if layout and layout.direction then term.direction = layout.direction end
   local origin = api.nvim_get_current_win()
   local cwd = config.autochdir and not fresh and utils.cwd() or nil
   local command, shell
@@ -482,6 +486,7 @@ local function start(term, layout)
     then
       term:change_dir(cwd)
     end
+    if layout and first_view then ui.start_following(term, buf) end
   end)
   if not ok then
     if layout and term.window ~= origin and registry.shows_buffer(term.window, buf) then

@@ -142,6 +142,15 @@ function M.delete_buf(term)
   end
 end
 
+-- Even an empty PTY has a screenful of rows. Seed the first view once.
+-- Neovim then follows the last row on redraw, including in Terminal-Normal
+-- mode, and stops following any view the user moves into scrollback.
+function M.start_following(term, buf)
+  if term.auto_scroll and terms.shows_buffer(term.window, buf) then
+    api.nvim_win_set_cursor(term.window, { api.nvim_buf_line_count(buf), 0 })
+  end
+end
+
 function M.scroll_to_bottom()
   local info = vim.api.nvim_get_mode()
   if info and (info.mode == "n" or info.mode == "nt") then vim.cmd("normal! G") end

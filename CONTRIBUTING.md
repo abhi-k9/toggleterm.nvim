@@ -72,6 +72,32 @@ object can contain private commands and environment variables.
 :lua local t = require("toggleterm.terminal").get(1); if t then print(t.id, t.job_id, t.bufnr, t.window) end
 ```
 
+### Output and input ownership
+
+A terminal screen has rows even before the first prompt. Start a fresh view
+on the last row so Neovim can follow it in Terminal-Normal mode (`nt`).
+In Terminal mode (`t`), Neovim tracks the program's cursor. In either case
+Neovim applies scrollback and screen changes together at refresh. It knows
+the previous last row for every window, including duplicate views. A Lua
+output callback can run before that refresh. Counting newlines there would
+misread wrapping, cursor motion, alternate screens and discarded history.
+
+The default therefore delivers each requested stdout or stderr chunk with
+no scheduled window work. Only `auto_scroll = "always"` queues a forced
+scroll. Both streams share one pending callback per job. Recheck the
+captured window, buffer, channel and registration when it runs. Explicit
+sends still call `scroll_bottom()` separately. See
+[attached UI tests](tests/scrollback_spec.lua) and the
+[callback replay](tests/lifecycle_audit.lua).
+
+For opt-in paste, `nvim_put` in the owned buffer consults the emulator's
+current mode. The shell name cannot tell us which foreground program is
+reading input. Neovim uses platform line breaks inside the paste. Submit
+with the job's configured newline after the paste, tracking pending input
+from the first byte for immediate wipes. The [raw PTY tests](tests/paste_spec.lua)
+use Python 3 on Linux to check the bytes with paste mode on and off.
+Never change the user's paste filter to preserve indentation.
+
 ## Where to make a change
 
 | Change | Start here | Check it with |

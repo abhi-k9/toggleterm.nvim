@@ -10,6 +10,7 @@ local fmt = string.format
 --- @alias ToggleTermHighlights table<string, table<string, string>>
 
 ---@alias TerminalDirection "horizontal"|"vertical"|"float"|"tab"
+---@alias ScrollPolicy boolean|"always"
 ---@alias ExitPolicy boolean|"on_success"
 ---@alias OutputCallback fun(term:Terminal, job:number, data:string[], event:string)
 ---@alias TerminalCallback fun(term:Terminal)
@@ -47,7 +48,7 @@ local fmt = string.format
 --- @field shading_factor number
 --- @field shading_ratio number
 --- @field shell string|fun():string
---- @field auto_scroll boolean
+--- @field auto_scroll ScrollPolicy
 --- @field float_opts table<string, any> floating window geometry, border, blend and title_pos
 --- @field highlights ToggleTermHighlights
 --- @field winbar WinbarOpts
@@ -109,6 +110,10 @@ function M.validate(opts)
   if opts.scope ~= nil and opts.scope ~= "tab" and opts.scope ~= "global" then
     error("ToggleTerm: scope must be global or tab", 0)
   end
+  local scroll = opts.auto_scroll
+  if scroll ~= nil and type(scroll) ~= "boolean" and scroll ~= "always" then
+    error("ToggleTerm: auto_scroll must be true, false or 'always'", 0)
+  end
   local policy = opts.close_on_exit
   if policy ~= nil and type(policy) ~= "boolean" and policy ~= "on_success" then
     error("ToggleTerm: close_on_exit must be true, false or 'on_success'", 0)
@@ -130,7 +135,7 @@ end
 -- Check the complete setup before touching live mappings or windows.
 local function validate_setup(conf)
   for key, default in pairs(defaults) do
-    if key ~= "close_on_exit" and type(default) == "boolean" then
+    if key ~= "close_on_exit" and key ~= "auto_scroll" and type(default) == "boolean" then
       vim.validate(key, conf[key], "boolean")
     end
   end

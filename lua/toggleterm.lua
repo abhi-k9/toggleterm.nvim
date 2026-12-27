@@ -129,6 +129,7 @@ end
 ---@field name? string
 ---@field go_back? boolean return to the calling window after sending
 ---@field open? boolean false sends without changing the layout
+---@field bracketed_paste? boolean paste through Neovim in an existing numbered terminal
 
 local function validate_options(opts)
   config.validate(opts)
@@ -138,6 +139,7 @@ local function validate_options(opts)
   vim.validate("name", opts.name, "string", true)
   vim.validate("go_back", opts.go_back, "boolean", true)
   vim.validate("open", opts.open, "boolean", true)
+  vim.validate("bracketed_paste", opts.bracketed_paste, "boolean", true)
 end
 
 function M.exec_command(args, count)
@@ -171,6 +173,13 @@ function M.exec(cmd, num, size, dir, direction, name, go_back, open)
       open = open,
     }
   validate_options(opts)
+  local paste
+  if opts.bracketed_paste then
+    local target = terms.get(opts.id, true)
+    if not target then error("ToggleTerm: paste requires a running terminal ID", 0) end
+    job.assert_running(target)
+    paste = job.paste_lines(cmd)
+  end
   local id = opts.id and opts.id > 0 and opts.id or terms.get_toggled_id(nil, true)
   local term, created = terms.get_or_create_term(id, opts.dir, opts.direction, opts.name)
   if term.exit_code ~= nil then job.assert_running(term) end
@@ -179,6 +188,12 @@ function M.exec(cmd, num, size, dir, direction, name, go_back, open)
   if not created and term.dir ~= opts.dir then directory.resolve(term.dir, true) end
   local origin = api.nvim_get_current_win()
   terms.prepare_input(term, opts)
+  if paste then
+    job.paste(term, paste)
+    -- Submit once outside the paste using the job's normal line ending
+    -- and the same focus policy as a plain send.
+    cmd = ""
+  end
   if opts.open == false then return term:write(cmd) end
   -- Leaving a float closes it. For splits, wincmd p might select a sibling
   -- terminal visited internally while constructing the layout.
@@ -188,14 +203,17 @@ end
 ---@param selection_type "single_line"|"visual_lines"|"visual_selection"|"line"|"char"|"block"
 ---@param trim_spaces? boolean
 ---@param cmd_data? table
-function M.send_lines_to_terminal(selection_type, trim_spaces, cmd_data)
+---@param bracketed_paste? boolean
+function M.send_lines_to_terminal(selection_type, trim_spaces, cmd_data, bracketed_paste)
   cmd_data = cmd_data or {}
   vim.validate("trim_spaces", trim_spaces, "boolean", true)
   local id = tonumber(cmd_data.args)
   if not id and cmd_data.args and cmd_data.args ~= "" then error("Expected a terminal ID", 0) end
   -- Preserve the traditional global destination unless it belongs to a
   -- hidden terminal or retained output. Tab scope chooses its own live job.
-  if not id and config.scope == "global" and not terms.get(1, true) then id = 1 end
+  if not bracketed_paste and not id and config.scope == "global" and not terms.get(1, true) then
+    id = 1
+  end
   local origin = api.nvim_get_current_win()
   local lines = utils.get_selection(selection_type, cmd_data)
   if #lines == 0 then return end
@@ -204,8 +222,7 @@ function M.send_lines_to_terminal(selection_type, trim_spaces, cmd_data)
       lines[i] = vim.trim(line)
     end
   end
-  -- Keep one channel write and the target shell's own newline convention.
-  M.exec(lines, id)
+  M.exec(lines, { id = id, bracketed_paste = bracketed_paste })
   if api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end
 end
 

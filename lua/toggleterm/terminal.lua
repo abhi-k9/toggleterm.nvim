@@ -277,10 +277,11 @@ function Terminal:restart()
     end
   end)
   if not ok then
+    local failed_job = self.job_id
     for key, value in pairs(old) do
       self[key] = value
     end
-    if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
+    job.discard_start(buf, failed_job)
     error(err, 0)
   end
   if api.nvim_buf_is_valid(old.bufnr) then api.nvim_buf_delete(old.bufnr, { force = true }) end
@@ -494,7 +495,7 @@ local function start(term, layout)
     end
     if fresh and term.bufnr == buf then
       registry.remove(term)
-      ui.delete_buf(term)
+      job.discard_start(buf, term.job_id)
       term.bufnr, term.job_id = nil, nil
     end
     if api.nvim_win_is_valid(origin) then api.nvim_set_current_win(origin) end

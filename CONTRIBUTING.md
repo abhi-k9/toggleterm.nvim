@@ -159,6 +159,34 @@ poll to the same event-loop turn as the write. External buffer wipes skip
 `shutdown()`. Only run fast events in `BufWipeout` because `jobwait()` can
 recursively dispatch channel cleanup.
 
+### Closing a newly started PTY
+
+On Linux, `forkpty()` can return to Neovim while its child still has the
+editor's SIGHUP handler. Closing the master then can send a hangup through
+the child's inherited libuv pipe to the editor. If this happens inside
+`jobwait()`, editor teardown waits for a reference held by that same wait.
+
+`job.start()` checks the buffer's own PTY child in Linux procfs. It waits
+only while that child is still pre-exec and catches SIGHUP. Neovim resets
+the handler before changing directory or executing the command. No prompt
+or output is required. A stuck startup fails after 250 ms. Rollback checks
+the original buffer and channel and defers its wipe until the handler is
+gone. The PID is read only for observation. Without readable procfs, native
+startup behavior applies.
+
+Keep spawn and shutdown adjacent in [the regression](tests/pty_start_spec.lua).
+To exercise the race on Linux with Neovim 0.12.7 and glibc, delay the
+child's second `setsid` return, just before signal reset. This diagnostic
+uses `strace` outside the test and leaves the runner's deadline unchanged.
+
+```sh
+strace -f -e trace=setsid -e inject=setsid:delay_exit=35ms:when=2 \
+  nvim --headless -i NONE -u tests/minimal_init.lua \
+  -c "PlenaryBustedFile tests/pty_start_spec.lua {minimal_init = 'tests/minimal_init.lua', sequential = true}"
+```
+
+### Running the suite
+
 On Linux, run the Plenary suite with Neovim 0.12 and 0.13. CI also tests
 nightly. [Test initialization](tests/minimal_init.lua) fetches a pinned
 [Plenary fork](https://github.com/abhi-k9/plenary.nvim) revision into the

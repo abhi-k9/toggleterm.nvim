@@ -10,7 +10,9 @@ end
 -- Fetch exactly the tested revision. A failed clone should fail the suite
 -- immediately instead of producing a confusing "PlenaryBustedDirectory" error.
 local function load_plenary()
-  local revision = "74b06c6c75e4eeb3108ec01852001636d85a932b"
+  -- Use the host's runner. It waits for the spec process and its pipes
+  -- after a timeout, even when the editor is blocked in a native call.
+  local revision = "aa13cae9df7a941209e80d4f3cea4508967d61a3"
   local path = M.root(".tests/site/pack/deps/start/plenary.nvim")
   vim.fn.mkdir(path, "p")
   local function git(...)
@@ -20,7 +22,7 @@ local function load_plenary()
   end
   if not vim.uv.fs_stat(path .. "/.git") then git("init", "-q") end
   if vim.fn.systemlist({ "git", "-C", path, "rev-parse", "HEAD" })[1] ~= revision then
-    git("fetch", "--depth=1", "https://github.com/nvim-lua/plenary.nvim.git", revision)
+    git("fetch", "--depth=1", "https://github.com/abhi-k9/plenary.nvim.git", revision)
     git("checkout", "--detach", revision)
   end
 end

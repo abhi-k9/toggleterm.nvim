@@ -12,6 +12,7 @@ local M = {}
 ---@type table<Terminal, {id: number, current_turn: boolean}>
 local input_jobs = setmetatable({}, { __mode = "k" })
 local windows = fn.has("win32") == 1
+local linux = fn.has("linux") == 1
 local posix_shell =
   { sh = true, bash = true, dash = true, zsh = true, ksh = true, mksh = true, ash = true }
 local function cmd_exe(shell)
@@ -123,6 +124,62 @@ function M.change_dir(dir, shell)
   return { cmd, windows and "cls" or "clear" }
 end
 
+-- Linux forkpty children briefly share the editor's SIGHUP handler and
+-- libuv signal pipe. Closing a PTY then can make jobwait() enter editor
+-- teardown while it still holds a reference to the job.
+local function inherited_hangup(path)
+  local file = io.open(path, "r")
+  if not file then return false end -- Already exited, or no procfs.
+  local stat = file:read("*a")
+  file:close()
+  -- Drop PID and comm, which can contain spaces and parentheses. Fields
+  -- 9 and 34 are flags and caught signals (SIGHUP is the low bit).
+  local rest = stat and stat:match("^%d+ %(.*%) (.+)")
+  if not rest then return false end
+  local fields = vim.split(rest, " ", { plain = true })
+  local flags, caught = tonumber(fields[9 - 2]), tonumber(fields[34 - 2])
+  return tonumber(fields[4 - 2]) == vim.uv.os_getpid()
+    and flags ~= nil
+    and bit.band(flags, 0x40) ~= 0 -- PF_FORKNOEXEC
+    and caught ~= nil
+    and bit.band(caught, 1) ~= 0
+end
+
+local function pty_stat_path(buf, id)
+  if not linux or not api.nvim_buf_is_valid(buf) or vim.bo[buf].channel ~= id then return end
+  -- A short command can finish before jobstart() returns. Its channel may
+  -- already reject jobpid(), but Neovim recorded the PID on this buffer.
+  local pid = vim.b[buf].terminal_job_pid
+  if type(pid) ~= "number" or pid <= 0 then return end
+  return "/proc/" .. pid .. "/stat"
+end
+
+local function await_pty_child(buf, id)
+  local path = pty_stat_path(buf, id)
+  if not path or not inherited_hangup(path) then return end
+  -- Only poll fast events. The child resets SIGHUP before chdir and exec,
+  -- so a slow command or a shell that catches SIGHUP cannot delay startup.
+  local ready = vim.wait(250, function() return not inherited_hangup(path) end, 1, true)
+  if not ready then error("ToggleTerm: PTY child still has the editor's SIGHUP handler", 0) end
+end
+
+-- Report failed startup immediately, but never roll it back by hanging up
+-- a child that still shares our signal pipe. A retry can reuse the ID or
+-- Terminal object before this particular buffer is safe to wipe.
+function M.discard_start(buf, id)
+  local path = pty_stat_path(buf, id)
+  local function discard()
+    if not api.nvim_buf_is_valid(buf) then return end
+    if path and vim.bo[buf].channel ~= id then return end
+    if path and inherited_hangup(path) then
+      vim.defer_fn(discard, 10)
+      return
+    end
+    api.nvim_buf_delete(buf, { force = true })
+  end
+  discard()
+end
+
 ---@param term Terminal
 function M.start(term, command, shell)
   local buf = term.bufnr
@@ -217,6 +274,7 @@ function M.start(term, command, shell)
       )
     end
     term.job_id = id
+    await_pty_child(buf, id)
   end
   api.nvim_buf_call(buf, launch)
 end

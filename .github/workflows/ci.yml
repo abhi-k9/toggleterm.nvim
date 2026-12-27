@@ -18,7 +18,9 @@ jobs:
         neovim: [v0.12.0, v0.12.7, v0.13.0]
         os: [ubuntu-latest]
         include:
-          - os: macos-latest
+          # The Arm64 pool has repeatedly expired in the queue. Use the
+          # same standard Intel runner as the host's native smoke checks.
+          - os: macos-26-intel
             neovim: v0.13.0
           - os: windows-latest
             neovim: v0.13.0

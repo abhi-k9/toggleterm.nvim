@@ -184,8 +184,16 @@ local function confirm_restored_view(term, bin, marker)
   -- A command can publish its file before the shell restores interactive
   -- input and enables bracketed paste. Wait for a prompt after the resize.
   -- Split the literal so that input echo cannot satisfy the wait.
-  if vim.tbl_contains({ "bash", "zsh", "sh" }, vim.fs.basename(bin)) then
-    term:write("PS1='paste-'ready")
+  local prompt
+  if bin == "fish" then
+    prompt = "function fish_prompt; echo -n 'paste-'ready; end"
+  elseif bin == "nu" then
+    prompt = "$env.PROMPT_COMMAND = {|| 'paste-' + 'ready' }"
+  elseif vim.tbl_contains({ "bash", "zsh", "sh" }, vim.fs.basename(bin)) then
+    prompt = "PS1='paste-'ready"
+  end
+  if prompt then
+    term:write(prompt)
     wait_for(function() return visible_text(term):find("paste-ready", 1, true) ~= nil end, "prompt")
   end
   tt.exec({ "echo restored", "echo " .. variable }, { id = term.id, bracketed_paste = true })

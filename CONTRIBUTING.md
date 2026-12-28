@@ -147,6 +147,12 @@ nvim --headless -u NONE -i NONE -c 'luafile tests/smoke.lua'
 nvim --headless -u NONE -i NONE -l tests/lifecycle.lua
 ```
 
+With Fish or Nushell on PATH, the lifecycle driver also checks those shells.
+A file write can finish before the shell is ready for a multiline paste.
+The test sets a temporary prompt in each child shell and waits for the
+rendered prompt before pasting. Keep the prompt text split in the command
+so an input echo cannot satisfy the check.
+
 After restoring a split, wait for the shell's new acknowledgement to appear
 in the terminal buffer before sending `exit`. A file or output callback can
 arrive before Neovim applies the queued resize. On Windows that resize can

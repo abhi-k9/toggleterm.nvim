@@ -210,7 +210,10 @@ spec in a separate harness. The inner run must fail and collect the editor
 before the outer test can pass.
 Wait for observable output, an exit or a buffer wipe in asynchronous tests.
 Use the embedded editor in [state_spec.lua](tests/state_spec.lua) for input
-mode changes. Manual CI runs also perform the
+mode changes. For a direct float switch, wait for terminal input in the
+first float, open a second numbered float, and verify its mode is `t`
+before sending keys. The test attaches a UI to the embedded editor.
+Manual CI runs also perform the
 [192-cycle lifecycle audit](BENCHMARKS.md#lifecycle-audit) on each platform.
 
 ## Static analysis and generated help

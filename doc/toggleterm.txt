@@ -699,11 +699,15 @@ and run `:2ToggleTerm`. Use `:ToggleTerm` to hide and restore both splits.
 TROUBLESHOOTING                                   *toggleterm-troubleshooting*
 
 - **Wrong directory or invalid path.** Check `:pwd` and quote paths with
-    spaces, for example `:TermNew dir="/tmp/my project"`. Run `git rev-parse --show-toplevel` from the file’s directory to check the worktree.
+    spaces, for example `:TermNew dir="/tmp/my project"`. Run
+    `git rev-parse --show-toplevel` from the file’s directory to check the worktree.
     Use a fresh ID to start a separate shell for another project.
 - **A toggle key does nothing.** Check `:verbose nmap <C-\>` and, in the
     terminal, `:verbose tmap <C-\>`. Verify the mapping is still present in
     the last call to `setup`. Leave terminal input with `Ctrl-\` then `Ctrl-N`.
+    With `start_in_insert` enabled, switching straight to a new float
+    starts in terminal input. A reopened shell can restore terminal-normal
+    mode if `persist_mode` is enabled. Press `i` to resume typing.
 - **The shell exits immediately.** Check `:set shell? shellcmdflag?` and try
     `:terminal` in a clean Neovim session. Try `close_on_exit = false` to read
     the output. Check `env` and `clear_env` if a command is missing.

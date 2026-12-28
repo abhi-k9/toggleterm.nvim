@@ -213,8 +213,10 @@ function Terminal:close()
     local focused = self:is_focused()
     ui.close(self)
     if focused then
-      ui.stopinsert()
-      ui.update_origin_window(self.window)
+      -- WinLeave can close a float during the next terminal's BufEnter.
+      -- A queued stopinsert would then cancel input in the new terminal.
+      if api.nvim_get_current_buf() == buf then ui.stopinsert() end
+      ui.update_origin_window(win)
     end
   end)
   self._closing = nil
